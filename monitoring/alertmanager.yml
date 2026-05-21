@@ -1,0 +1,69 @@
+global:
+  # How long to wait before re-sending an alert that has not been resolved
+  resolve_timeout: 5m
+  smtp_smarthost: '${SMTP_HOST:-localhost}:${SMTP_PORT:-587}'
+  smtp_from: 'AURA Alerts <${SMTP_FROM:-alerts@ecobank.com}>'
+  smtp_auth_username: '${SMTP_USER}'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+route:
+  receiver: ops-email
+  group_by: ['alertname', 'severity']
+  group_wait: 30s        # wait 30 s before sending first alert batch
+  group_interval: 5m     # send new alerts in an open group every 5 min
+  repeat_interval: 4h    # re-notify if still firing after 4 h
+
+  routes:
+    # Critical alerts go immediately without grouping delay
+    - match:
+        severity: critical
+      receiver: ops-email
+      group_wait: 0s
+      repeat_interval: 1h
+
+    # Security alerts also go to a dedicated receiver
+    - match:
+        alertname: BruteForceLoginDetected
+      receiver: security-email
+      group_wait: 0s
+      repeat_interval: 30m
+
+receivers:
+
+  - name: ops-email
+    email_configs:
+      - to: '${OPS_EMAIL:-ops@ecobank.com}'
+        send_resolved: true
+        headers:
+          subject: '[{{ .Status | toUpper }}] AURA Alert: {{ .GroupLabels.alertname }}'
+        body: |
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Severity: {{ .Labels.severity }}
+          Details: {{ .Annotations.description }}
+          Fired at: {{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
+          {{ if .EndsAt }}Resolved at: {{ .EndsAt.Format "2006-01-02 15:04:05 UTC" }}{{ end }}
+          ---
+          {{ end }}
+
+  - name: security-email
+    email_configs:
+      - to: '${SECURITY_EMAIL:-security@ecobank.com}'
+        send_resolved: true
+        headers:
+          subject: '[SECURITY] AURA Alert: {{ .GroupLabels.alertname }}'
+        body: |
+          {{ range .Alerts }}
+          SECURITY ALERT: {{ .Annotations.summary }}
+          Details: {{ .Annotations.description }}
+          Fired at: {{ .StartsAt.Format "2006-01-02 15:04:05 UTC" }}
+          {{ end }}
+
+inhibit_rules:
+  # If the backend is completely down, suppress lower-severity alerts
+  - source_match:
+      alertname: BackendDown
+    target_match_re:
+      alertname: 'HighErrorRate|HighLatency|DatabaseDisconnected|RedisDisconnected'
+    equal: ['environment']

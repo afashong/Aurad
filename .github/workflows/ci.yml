@@ -1,0 +1,136 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  backend-tests:
+    name: Backend Pytest
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aura_test
+          POSTGRES_USER: aura_test
+          POSTGRES_PASSWORD: aura_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aura_test -d aura_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-ci.txt
+
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-ci.txt pytest pytest-cov
+
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          FLASK_ENV: testing
+          DATABASE_URL: postgresql://aura_test:aura_test_password@localhost:5432/aura_test
+          REDIS_URL: redis://localhost:6379/0
+        run: python -m pytest tests -q --cov=src --cov-fail-under=60 --cov-report=xml
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: backend/coverage.xml
+          retention-days: 14
+
+  # ── Build Frontend Docker Image ────────────────────────────────────────────
+  build-frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build AURA frontend image
+        run: |
+          docker build \
+            --no-cache \
+            -f frontend/Dockerfile \
+            --build-arg VITE_API_BASE_URL=https://aura.example.com/api \
+            --build-arg VITE_BACKEND_URL=https://aura.example.com \
+            --build-arg VITE_APP_NAME=AURA \
+            --build-arg VITE_ENV=production \
+            --build-arg VITE_ADERM_URL=https://aura.example.com/aderm \
+            --build-arg VITE_PRERAT_URL=https://aura.example.com/prerat \
+            --build-arg VITE_FORMA_URL=https://aura.example.com/forma \
+            --build-arg VITE_ARAT_URL=https://aura.example.com/arat \
+            -t aura-frontend:latest \
+            .
+
+      - name: Save frontend image to tar
+        run: |
+          docker save aura-frontend:latest > aura-frontend.tar
+
+      - name: Upload Frontend Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-frontend-image
+          path: aura-frontend.tar
+          retention-days: 14
+
+  # ── Build Backend Docker Image ─────────────────────────────────────────────
+  build-backend:
+    name: Build Backend
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build AURA backend image
+        run: |
+          docker build \
+            --no-cache \
+            -f backend/Dockerfile \
+            -t aura-backend:latest \
+            ./backend
+
+      - name: Save backend image to tar
+        run: |
+          docker save aura-backend:latest > aura-backend.tar
+
+      - name: Upload Backend Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-backend-image
+          path: aura-backend.tar
+          retention-days: 14

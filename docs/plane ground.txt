@@ -1,0 +1,142 @@
+
+**THE PHYSICAL REALITY**
+```
+Your Laptop (Windows, on LAN)
+    → RDP → Management Server (Windows, AD-joined)
+        → SSH → RHEL Server (10.4.138.29)
+                  ├── Host Nginx (port 80) ← ONLY public entry point
+                  ├── PostgreSQL (port 5432, host)
+                  ├── Redis (port 6379, host)
+                  ├── Ollama (port 11434, host)
+                  └── Docker containers (all on aura-network bridge)
+```
+
+---
+
+**THE CONTAINER MAP**
+```
+Host Nginx :80
+    /              → aura-frontend     :3000 (React)
+    /api/          → aura-backend      :5000 (Flask/Gunicorn)
+    /aderm/        → aderm-frontend    :3002 (React)
+    /aderm/api/    → aderm-backend     :3003 (Node/Express)
+    /prerat/       → prerat-frontend   :3001 (React)
+    /prerat/api/   → prerat-backend    :4000 (Node/Express)
+    /pgadmin/      → pgadmin           :5050
+```
+
+And ARat + ECAP Forma are built and waiting to be tested — so they also need to go through the same nginx/base URL/SMTP fix process before deployment.
+---
+
+**CONNECTIVITY RULES — NON-NEGOTIABLE**
+
+```
+❌ No SSL anywhere inside containers
+❌ No HTTP→HTTPS redirects inside containers  
+❌ No HSTS headers inside containers
+❌ No self-signed cert generation inside containers
+✅ HTTP only everywhere internally
+✅ Host Nginx is the single entry point
+✅ All containers bind to 127.0.0.1 on host
+✅ Containers talk to each other by service name on aura-network
+✅ Containers reach host services via host.docker.internal
+```
+
+---
+
+**HOW EACH APP REACHES SHARED SERVICES**
+
+| Service | From Container | Address |
+|---------|---------------|---------|
+| PostgreSQL | Any container | `host.docker.internal:5432` |
+| Redis | Any container | `host.docker.internal:6379` |
+| Ollama | AURA backend only | `host.docker.internal:11434` |
+| ADERM backend | ADERM frontend nginx | `aderm-backend:3000` (container name) |
+| PreRat backend | PreRat frontend nginx | `prerat-backend:4000` (container name) |
+| AURA backend | AURA frontend nginx | `host.docker.internal:5000` or `aura-backend:5000` |
+
+---
+
+**SMTP — AIR-GAPPED REALITY**
+
+No external SMTP (no SendGrid, no Gmail, nothing). Internal mail relay only. Every app that sends email must point to the **internal Ecobank SMTP relay** on the LAN. You need to get from Wintel:
+- Internal SMTP host IP/hostname
+- Port (usually 25 for internal relay, no auth required)
+- No TLS on internal relay
+
+Every app's `.env` will have:
+```
+# ── SMTP (Internal relay — no authentication required) ────────
+SMTP_HOST=10.4.138.50
+SMTP_PORT=25
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM=afashong@ecobank.com
+```
+
+With SMTP_FROM_NAME differing per app:
+
+AURA → AURA System
+ADERM → ADERM System
+PreRat → PreRat System
+ARat → ARat System
+ECAP Forma → ECAP Forma System
+
+---
+
+**BASE URLS — HOW EACH APP SEES ITSELF**
+
+This is critical. Every app's frontend must know its public base URL so links, redirects, and API calls work correctly through the host Nginx path prefix.
+
+| App | Public Base URL | API Base URL |
+|-----|----------------|--------------|
+| AURA | `http://10.4.138.29` | `http://10.4.138.29/api` |
+| ADERM | `http://10.4.138.29/aderm` | `http://10.4.138.29/aderm/api` |
+| PreRat | `http://10.4.138.29/prerat` | `http://10.4.138.29/prerat/api` |
+
+These go into each app's frontend `.env` as `VITE_BASE_URL` or equivalent, and into each backend `.env` as `FRONTEND_URL` and `BASE_URL`.
+
+---
+
+**WEBHOOKS — HOW APPS TALK TO EACH OTHER**
+
+All webhook calls are internal HTTP on the aura-network or via the host:
+
+| Webhook | From | To | URL |
+|---------|------|----|-----|
+| ADERM → AURA (doc approved) | aderm-backend | aura-backend | `http://host.docker.internal:5000/webhooks/aderm/document-approved` |
+| PreRat → AURA (sync) | prerat-backend | aura-backend | `http://host.docker.internal:5000/prerat/sync/<id>` |
+| ARat → AURA (risk data) | arat server | aura-backend | `http://10.4.138.29/api/arat/risk-assessment/<id>` |
+
+---
+
+**NGINX — THREE LEVELS, THREE JOBS**
+
+```
+Level 1: Host Nginx (/etc/nginx/conf.d/aura.conf)
+  Job: Route external requests by path to the right container port
+  Rule: HTTP only, no SSL, no redirects
+
+Level 2: Frontend container Nginx (inside each frontend image)
+  Job: Serve static React files + proxy /api/ to backend container
+  Rule: HTTP only, no SSL, no redirects, SPA fallback to index.html
+
+Level 3: None — backends serve directly, no nginx inside backend containers
+```
+
+---
+
+**SSO FLOW (when built)**
+```
+User RDPs into Management Server
+  → Browser opens http://10.4.138.29
+    → Host Nginx routes to AURA frontend
+      → AURA frontend hits /api/auth/sso
+        → AURA backend queries AD via LDAP (host.docker.internal → AD DC)
+          → Returns user identity + role
+            → JWT issued, stored in browser
+              → Same JWT used for ADERM, PreRat via SSO link-out
+```
+
+---

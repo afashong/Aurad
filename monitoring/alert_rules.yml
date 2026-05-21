@@ -1,0 +1,101 @@
+groups:
+
+  - name: aura.availability
+    rules:
+
+      - alert: BackendDown
+        expr: up{job="aura-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AURA backend is unreachable"
+          description: "Prometheus cannot scrape the AURA backend. The service may be down."
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(aura_http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(aura_http_requests_total[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate ({{ $value | humanizePercentage }})"
+          description: "More than 5% of requests are returning 5xx errors over the last 5 minutes."
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(aura_request_duration_seconds_bucket[5m])) by (le)
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 response time above 2 s"
+          description: "The 95th-percentile response time has exceeded 2 seconds for 5 minutes."
+
+  - name: aura.infrastructure
+    rules:
+
+      - alert: DatabaseDisconnected
+        expr: aura_database_connected == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AURA cannot reach PostgreSQL"
+          description: "The backend reports the database connection is down."
+
+      - alert: RedisDisconnected
+        expr: aura_redis_connected == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AURA cannot reach Redis"
+          description: "The backend reports the Redis connection is down. Celery tasks and rate limiting are affected."
+
+      - alert: OllamaCircuitBreakerOpen
+        expr: aura_ollama_circuit_breaker_state == 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ollama circuit breaker is open"
+          description: "The Ollama circuit breaker has tripped. AI workflows will fail until Ollama recovers."
+
+      - alert: CeleryQueueBacklog
+        expr: aura_celery_queue_length{queue="heavy"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery heavy queue backlog > 50 tasks"
+          description: "{{ $value }} tasks are queued in the heavy queue. Workers may be overwhelmed or stuck."
+
+  - name: aura.security
+    rules:
+
+      - alert: BruteForceLoginDetected
+        expr: |
+          sum(rate(aura_login_failures_total[5m])) > 10
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High login failure rate — possible brute-force attack"
+          description: "More than 10 login failures per second over the last 5 minutes."
+
+      - alert: LoginSuccessRateDrop
+        expr: |
+          sum(rate(aura_login_failures_total[10m]))
+          /
+          sum(rate(aura_login_attempts_total[10m])) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Login failure rate above 30%"
+          description: "More than 30% of login attempts are failing. Check AD connectivity or user lockouts."

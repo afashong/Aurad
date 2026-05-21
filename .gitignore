@@ -1,0 +1,90 @@
+# ── Dependencies ──────────────────────────────────────────────────────────────
+node_modules/
+.pnp
+.pnp.js
+
+# ── Lock files — pnpm is the sole package manager, block others ───────────────
+package-lock.json
+yarn.lock
+
+# ── Build output ──────────────────────────────────────────────────────────────
+dist/
+build/
+out/
+.next/
+.nuxt/
+
+# ── Environment / secrets ─────────────────────────────────────────────────────
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+# Keep .env.example (safe to share)
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+.Python
+wheels/
+sdist/
+
+# ── Python virtual environments ───────────────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+backend/venv/
+backend/.venv/
+
+# ── Flask instance folder (dev database, upload cache) ────────────────────────
+instance/
+backend/instance/
+
+# ── Offline wheel packages — TRACKED for air-gapped pip install ───────────────
+# backend/offline_packages/ is intentionally committed (no PyPI access on target)
+
+# ── Database files ────────────────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Testing ───────────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+coverage/
+# Playwright
+/playwright-report/
+/test-results/
+e2e/.auth/
+
+# ── TypeScript / Vite ─────────────────────────────────────────────────────────
+*.tsbuildinfo
+
+# ── OS artefacts ──────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── IDEs ──────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── Claude Code ───────────────────────────────────────────────────────────────
+.claude/
+claude/
+.claude
+.qwen

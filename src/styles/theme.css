@@ -1,0 +1,285 @@
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --font-size: 16px;
+  
+  /* AURA Color Palette (Ecobank-inspired) */
+  --aura-deep-blue: #003087;
+  --aura-vibrant-red: #E31E24;
+  --aura-emerald-green: #00A651;
+  --aura-gold: #D4AF37;
+  --aura-bg-light: #F8F9FA;
+  --aura-surface: #FFFFFF;
+  --aura-text-primary: #1A1D1F;
+  --aura-text-secondary: #6C757D;
+  --aura-border: #E5E7EB;
+  
+  /* Glassmorphism effects */
+  --glass-bg: rgba(255, 255, 255, 0.7);
+  --glass-border: rgba(255, 255, 255, 0.3);
+  --glass-shadow: 0 8px 32px rgba(0, 48, 135, 0.08);
+  
+  --background: #F8F9FA;
+  --foreground: #1A1D1F;
+  --card: #ffffff;
+  --card-foreground: #1A1D1F;
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: #003087;
+  --primary-foreground: #ffffff;
+  --secondary: oklch(0.95 0.0058 264.53);
+  --secondary-foreground: #030213;
+  --muted: #ececf0;
+  --muted-foreground: #6C757D;
+  --accent: #e9ebef;
+  --accent-foreground: #030213;
+  --destructive: #E31E24;
+  --destructive-foreground: #ffffff;
+  --border: rgba(0, 0, 0, 0.1);
+  --input: transparent;
+  --input-background: #f3f3f5;
+  --switch-background: #cbced4;
+  --font-weight-medium: 500;
+  --font-weight-normal: 400;
+  --ring: oklch(0.708 0 0);
+  --chart-1: #003087;
+  --chart-2: #00A651;
+  --chart-3: #E31E24;
+  --chart-4: #D4AF37;
+  --chart-5: #6C757D;
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: #003087;
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  --aura-bg-light: #0A0E1A;
+  --aura-surface: #1A1D2E;
+  --aura-text-primary: #F8F9FA;
+  --aura-text-secondary: #A8B2D1;
+  --aura-border: #2A2E3E;
+  --glass-bg: rgba(26, 29, 46, 0.7);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  
+  --background: #0A0E1A;
+  --foreground: #F8F9FA;
+  --card: #1A1D2E;
+  --card-foreground: #F8F9FA;
+  --popover: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: #0052CC;
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: #A8B2D1;
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.637 0.237 25.331);
+  --border: #2A2E3E;
+  --input: oklch(0.269 0 0);
+  --ring: oklch(0.439 0 0);
+  --font-weight-medium: 500;
+  --font-weight-normal: 400;
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(0.269 0 0);
+  --sidebar-ring: oklch(0.439 0 0);
+}
+
+@theme inline {
+  /* AURA custom colors */
+  --color-aura-deep-blue: var(--aura-deep-blue);
+  --color-aura-vibrant-red: var(--aura-vibrant-red);
+  --color-aura-emerald-green: var(--aura-emerald-green);
+  --color-aura-gold: var(--aura-gold);
+  --color-aura-bg-light: var(--aura-bg-light);
+  --color-aura-surface: var(--aura-surface);
+  --color-aura-text-primary: var(--aura-text-primary);
+  --color-aura-text-secondary: var(--aura-text-secondary);
+  --color-aura-border: var(--aura-border);
+  
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-input-background: var(--input-background);
+  --color-switch-background: var(--switch-background);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* ── Dark mode surface overrides ──────────────────────────────────────────────
+   These target the hardcoded Tailwind utility classes used throughout the app
+   so components don't need individual dark: variants on every class.
+   Brand colours (#003087, #00A651, #E31E24, #D4AF37) intentionally unchanged.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.dark {
+  color-scheme: dark;
+}
+
+/* Glass cards & nav */
+.dark .bg-white\/70 { background-color: rgba(26, 29, 46, 0.80) !important; }
+.dark .bg-white\/60 { background-color: rgba(26, 29, 46, 0.70) !important; }
+.dark .bg-white\/80 { background-color: rgba(26, 29, 46, 0.90) !important; }
+.dark .border-white\/30 { border-color: rgba(255,255,255,0.08) !important; }
+.dark .shadow-\[0_8px_32px_rgba\(0\,48\,135\,0\.08\)\] {
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4) !important;
+}
+
+/* Solid white surfaces */
+.dark .bg-white { background-color: var(--card) !important; }
+
+/* Gray surface steps */
+.dark .bg-gray-50  { background-color: rgba(255,255,255,0.04) !important; }
+.dark .bg-gray-100 { background-color: rgba(255,255,255,0.07) !important; }
+
+/* Hover states */
+.dark .hover\:bg-gray-50:hover  { background-color: rgba(255,255,255,0.05) !important; }
+.dark .hover\:bg-gray-100:hover { background-color: rgba(255,255,255,0.09) !important; }
+
+/* Borders */
+.dark .border-gray-200 { border-color: var(--border) !important; }
+.dark .border-gray-100 { border-color: rgba(255,255,255,0.06) !important; }
+.dark .border-b { border-color: var(--border); }
+.dark .divide-gray-200 > * + * { border-color: var(--border) !important; }
+.dark .divide-y > * + * { border-color: var(--border) !important; }
+.dark .border-t { border-color: var(--border) !important; }
+
+/* Text */
+.dark .text-gray-700 { color: #A8B2D1 !important; }
+.dark .text-gray-600 { color: #8A94B8 !important; }
+.dark .text-gray-500 { color: #6B7599 !important; }
+.dark .text-gray-400 { color: #555E7A !important; }
+
+/* Nav bar background */
+.dark nav.fixed { background-color: rgba(10, 14, 26, 0.85) !important; }
+
+/* Form controls */
+.dark select,
+.dark textarea {
+  background-color: var(--card) !important;
+  color: var(--foreground) !important;
+  border-color: var(--border) !important;
+}
+.dark input:not([type="range"]):not([type="checkbox"]):not([type="radio"]) {
+  background-color: var(--card) !important;
+  color: var(--foreground) !important;
+  border-color: var(--border) !important;
+}
+
+/* Table head */
+.dark thead { background-color: rgba(255,255,255,0.04) !important; }
+.dark tbody tr:hover { background-color: rgba(255,255,255,0.04) !important; }
+
+/* Scrollbar */
+.dark ::-webkit-scrollbar-track { background: #0A0E1A; }
+.dark ::-webkit-scrollbar-thumb { background: #2A2E3E; border-radius: 4px; }
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /**
+  * Default typography styles for HTML elements (h1-h4, p, label, button, input).
+  * These are in @layer base, so Tailwind utility classes (like text-sm, text-lg) automatically override them.
+  */
+
+  html {
+    font-size: var(--font-size);
+  }
+
+  h1 {
+    font-size: var(--text-2xl);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  h2 {
+    font-size: var(--text-xl);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  h3 {
+    font-size: var(--text-lg);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  h4 {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  label {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  button {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.5;
+  }
+
+  input {
+    font-size: var(--text-base);
+    font-weight: var(--font-weight-normal);
+    line-height: 1.5;
+  }
+}

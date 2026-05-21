@@ -1,0 +1,79 @@
+# CI-only requirements — lightweight subset of requirements.txt for unit tests.
+# Excludes heavy ML/CV/STT/load-test packages (chromadb, torch, opencv,
+# faster-whisper, sentence-transformers, locust) that are not needed to run
+# the unit test suite and that make CI slow and fragile.
+
+# Flask and Extensions
+Flask==3.0.0
+Flask-CORS==4.0.0
+Flask-SQLAlchemy==3.1.1
+Flask-Migrate==4.0.5
+Flask-JWT-Extended==4.6.0
+Flask-Mail==0.10.0
+
+# Database
+psycopg2-binary==2.9.11
+SQLAlchemy==2.0.23
+
+# Authentication & Security
+PyJWT==2.8.0
+bcrypt==4.1.2
+cryptography>=42.0
+python-dotenv==1.0.0
+Flask-Limiter[redis]==3.5.0
+flask-socketio==5.3.6
+eventlet==0.35.2
+pyotp==2.9.0
+qrcode[pil]==7.4.2
+Pillow==10.2.0
+celery==5.3.6
+redis==5.0.1
+
+# LDAP / SSO
+ldap3==2.9.1
+python3-saml==1.16.0
+
+# Monitoring & Observability
+requests==2.31.0
+python-json-logger>=2.0.7
+sentry-sdk[flask]>=2.0.0
+prometheus-flask-exporter>=0.23.0
+prometheus-client==0.25.0
+opentelemetry-api>=1.22.0
+opentelemetry-sdk>=1.22.0
+opentelemetry-exporter-otlp>=1.22.0
+opentelemetry-instrumentation-flask>=0.43b0
+opentelemetry-instrumentation-celery>=0.43b0
+opentelemetry-instrumentation-sqlalchemy>=0.43b0
+opentelemetry-instrumentation-requests>=0.43b0
+
+# Validation & Serialisation
+marshmallow==3.20.1
+marshmallow-dataclass==8.6.1
+MarkupSafe==2.1.5
+
+# Test coverage
+pytest-cov==5.0.0
+fakeredis>=2.23.0
+
+# Utils
+python-dateutil==2.8.2
+pytz==2023.3
+PyYAML==6.0.1
+httpx>=0.27.0,<1.0          # chromadb>=0.5.4 requires >=0.27.0
+
+# Document processing (lightweight — no heavy ML deps)
+pdfplumber==0.10.3
+PyPDF2==3.0.1
+python-docx==1.1.0
+reportlab==4.2.5
+openpyxl==3.1.2
+
+# Required by top-level imports in src/ (module-level, not lazy)
+# docker   — src/api/system.py imports docker at the top level
+# chromadb — src/ai/retriever.py imports chromadb at the top level
+# numpy    — src/ai/embeddings.py imports numpy at the top level
+# sentence-transformers (torch) stays excluded — its import is lazy
+docker>=7.0.0
+chromadb>=0.5.4,<1.0
+numpy==1.26.2

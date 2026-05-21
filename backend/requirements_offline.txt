@@ -1,0 +1,31 @@
+﻿# Core Flask packages
+Flask>=3.0.0
+Flask-CORS>=4.0.0
+Flask-SQLAlchemy>=3.1.1
+Flask-Migrate>=4.0.5
+Flask-JWT-Extended>=4.6.0
+Flask-Mail>=0.9.1
+waitress>=3.0.0
+
+# Database
+psycopg2-binary>=2.9.11
+SQLAlchemy>=2.0.23
+
+# Auth
+PyJWT>=2.8.0
+bcrypt>=4.1.2
+python-dotenv>=1.0.0
+ldap3>=2.9.1
+
+# Utilities
+requests>=2.31.0
+marshmallow>=3.20.1
+python-dateutil>=2.8.2
+
+# RAG/AI packages
+httpx
+fastapi
+uvicorn
+starlette
+pydantic
+numpy

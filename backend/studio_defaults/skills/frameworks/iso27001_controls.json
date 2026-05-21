@@ -1,0 +1,448 @@
+{
+  "skill_id": "iso27001-controls-v2022",
+  "name": "ISO 27001:2022 Information Security Controls",
+  "version": "2.0",
+  "type": "framework",
+  "standard": "ISO/IEC 27001:2022",
+  "published": "2022-10-25",
+  "description": "Annex A controls from ISO/IEC 27001:2022. Organised across four control categories: Organisational (A.5), People (A.6), Physical (A.7), and Technological (A.8). Use this framework to map audit findings to specific control references, assess control design adequacy, and generate gap analysis reports.",
+  "total_controls": 93,
+  "controls_included": 12,
+  "categories": {
+    "A.5": "Organisational Controls (37 controls)",
+    "A.6": "People Controls (8 controls)",
+    "A.7": "Physical Controls (14 controls)",
+    "A.8": "Technological Controls (34 controls)"
+  },
+
+  "controls": [
+    {
+      "id": "A.5.1",
+      "category": "Organisational Controls",
+      "name": "Policies for information security",
+      "control_type": "preventive",
+      "objective": "Provide management direction and support for information security in accordance with business requirements, applicable laws, and regulations.",
+      "requirements": [
+        "An information security policy and topic-specific policies shall be defined, approved by management, published, communicated to and acknowledged by relevant personnel and relevant interested parties, and reviewed at planned intervals or when significant changes occur."
+      ],
+      "audit_considerations": [
+        "Verify the policy has a documented review cycle and was last reviewed within that cycle.",
+        "Confirm the policy is signed or formally approved by the CISO or equivalent executive.",
+        "Test that new employees receive and acknowledge the policy during onboarding.",
+        "Check that topic-specific policies (acceptable use, password, BYOD) exist and align with the master policy."
+      ],
+      "test_procedures": [
+        "Obtain the current information security policy and verify management approval signature and date.",
+        "Review HR onboarding records to confirm policy acknowledgement is captured for a sample of staff.",
+        "Inspect the policy distribution log or intranet records to confirm communication to all relevant staff.",
+        "Compare policy version date against the stated review frequency to confirm it is current."
+      ],
+      "evidence_types": [
+        "information_security_policy",
+        "management_approval_memo",
+        "staff_acknowledgement_register",
+        "policy_review_log"
+      ],
+      "common_deficiencies": [
+        "Policy not reviewed within the required period.",
+        "No formal approval by senior management.",
+        "Topic-specific policies absent or not linked to the master policy.",
+        "Policy not communicated to third-party contractors with system access."
+      ],
+      "severity_guidance": "Non-compliance is typically rated Medium unless the policy is entirely absent, in which case High."
+    },
+    {
+      "id": "A.5.2",
+      "category": "Organisational Controls",
+      "name": "Information security roles and responsibilities",
+      "control_type": "preventive",
+      "objective": "Ensure all information security responsibilities are assigned and understood.",
+      "requirements": [
+        "Information security roles and responsibilities shall be defined and allocated according to the information security policy and topic-specific policies."
+      ],
+      "audit_considerations": [
+        "Confirm an Information Security Officer or equivalent role exists with a documented mandate.",
+        "Verify that role-based security responsibilities appear in job descriptions.",
+        "Check that third-party data processors have defined responsibilities in contracts."
+      ],
+      "test_procedures": [
+        "Obtain the organisational chart and identify the security function reporting line.",
+        "Review a sample of 5–10 job descriptions across IT, Finance, and Operations for security responsibilities.",
+        "Inspect the CISO or security team charter for defined scope and authority.",
+        "Review third-party contracts for data processing roles for security responsibility clauses."
+      ],
+      "evidence_types": [
+        "organisational_chart",
+        "job_descriptions",
+        "security_team_charter",
+        "third_party_contracts"
+      ],
+      "common_deficiencies": [
+        "No dedicated information security function or named CISO.",
+        "Security responsibilities absent from non-IT job descriptions.",
+        "Responsibility matrix (RACI) not maintained."
+      ],
+      "severity_guidance": "Absence of a defined security role is rated High in regulated financial institutions."
+    },
+    {
+      "id": "A.5.15",
+      "category": "Organisational Controls",
+      "name": "Access control policy",
+      "control_type": "preventive",
+      "objective": "Limit access to information and information processing facilities to authorised users and prevent unauthorised access.",
+      "requirements": [
+        "Rules for physical and logical access control shall be established and implemented based on business and information security requirements."
+      ],
+      "audit_considerations": [
+        "Verify the access control policy defines a need-to-know and least-privilege baseline.",
+        "Confirm the policy distinguishes between general user access and privileged (admin) access.",
+        "Check that access rights are linked to defined roles, not granted ad hoc."
+      ],
+      "test_procedures": [
+        "Review the access control policy for completeness against least-privilege and need-to-know principles.",
+        "Extract user access listings from 2–3 key systems and verify they align with documented roles.",
+        "Test a sample of 10 user accounts for excessive permissions beyond their role requirements.",
+        "Verify that privileged access (sysadmin, DBA, root) is separately governed and limited."
+      ],
+      "evidence_types": [
+        "access_control_policy",
+        "user_access_listings",
+        "role_matrix",
+        "privileged_access_register"
+      ],
+      "common_deficiencies": [
+        "Access rights accumulated over time without periodic review (access creep).",
+        "No formal role matrix — access granted informally.",
+        "Shared or generic accounts in use.",
+        "Privileged accounts not subject to enhanced controls."
+      ],
+      "severity_guidance": "Shared accounts or unchecked privileged access are rated High. Access creep without compensating controls is Medium."
+    },
+    {
+      "id": "A.5.23",
+      "category": "Organisational Controls",
+      "name": "Information security for use of cloud services",
+      "control_type": "preventive",
+      "objective": "Specify and manage information security for the use of cloud services.",
+      "requirements": [
+        "Processes for acquisition, use, management, and exit from cloud services shall be established in accordance with the organisation's information security requirements."
+      ],
+      "audit_considerations": [
+        "Confirm a cloud services register exists listing all approved cloud providers.",
+        "Verify that security requirements are embedded in cloud procurement and contracts.",
+        "Check that exit/transition plans are documented for each critical cloud service."
+      ],
+      "test_procedures": [
+        "Obtain the cloud services register and verify it is complete and current.",
+        "Review 3 cloud service contracts for security SLAs, data residency clauses, and audit rights.",
+        "Confirm a cloud risk assessment was performed before onboarding each critical service.",
+        "Verify data classification is applied to determine what can be placed in cloud environments."
+      ],
+      "evidence_types": [
+        "cloud_services_register",
+        "cloud_contracts",
+        "cloud_risk_assessments",
+        "data_classification_policy"
+      ],
+      "common_deficiencies": [
+        "Shadow IT: cloud services in use without formal approval.",
+        "No data residency requirements in contracts (relevant for NDPC Ghana compliance).",
+        "Exit plans absent for critical cloud services.",
+        "Encryption at rest and in transit not contractually required."
+      ],
+      "severity_guidance": "Unapproved cloud services holding sensitive customer data is rated Critical due to regulatory exposure."
+    },
+    {
+      "id": "A.5.29",
+      "category": "Organisational Controls",
+      "name": "Information security during disruption",
+      "control_type": "detective",
+      "objective": "Protect information and related assets during disruption.",
+      "requirements": [
+        "The organisation shall plan how to maintain information security at an appropriate level during disruption."
+      ],
+      "audit_considerations": [
+        "Confirm the Business Continuity Plan (BCP) addresses information security requirements.",
+        "Verify that IT Disaster Recovery Plans (DRP) include security controls for recovery environments.",
+        "Check that the last BCP/DRP test included security scenario testing."
+      ],
+      "test_procedures": [
+        "Obtain the BCP and DRP and review for information security provisions.",
+        "Review the most recent BCP/DRP test report and check for security findings.",
+        "Verify that backup access controls mirror production access controls.",
+        "Confirm that recovery time objectives (RTO) and recovery point objectives (RPO) are documented and tested."
+      ],
+      "evidence_types": [
+        "business_continuity_plan",
+        "disaster_recovery_plan",
+        "bcp_test_report",
+        "backup_access_controls_log"
+      ],
+      "common_deficiencies": [
+        "BCP does not address information security in recovery scenarios.",
+        "Recovery environments have weaker access controls than production.",
+        "BCP/DRP not tested within the required frequency.",
+        "RTO/RPO not defined for critical systems."
+      ],
+      "severity_guidance": "Untested BCP for a critical banking system is rated High."
+    },
+    {
+      "id": "A.6.3",
+      "category": "People Controls",
+      "name": "Information security awareness, education and training",
+      "control_type": "preventive",
+      "objective": "Ensure personnel are aware of and fulfil their information security responsibilities.",
+      "requirements": [
+        "Personnel and relevant interested parties shall receive appropriate information security awareness, education, and training, and regular updates of the organisation's information security policy and topic-specific policies, relevant to their job function."
+      ],
+      "audit_considerations": [
+        "Verify that mandatory security awareness training is assigned to all staff.",
+        "Confirm training completion rates are tracked and reported to management.",
+        "Check that role-specific training exists for IT, Finance, and privileged users.",
+        "Verify phishing simulation exercises are conducted and results tracked."
+      ],
+      "test_procedures": [
+        "Obtain the training completion report and calculate the percentage of staff who completed annual security awareness training.",
+        "Review training content to confirm it covers phishing, data handling, password policy, and incident reporting.",
+        "Verify that new joiners complete security training within 30 days of hire.",
+        "Check records for phishing simulation campaigns in the last 12 months and review click-rate trends."
+      ],
+      "evidence_types": [
+        "training_completion_report",
+        "training_content_materials",
+        "new_hire_onboarding_checklist",
+        "phishing_simulation_results"
+      ],
+      "common_deficiencies": [
+        "Training completion rate below 90% with no escalation for non-completers.",
+        "Training content not updated to reflect current threat landscape.",
+        "No role-specific training for privileged users or IT administrators.",
+        "No phishing simulation programme in place."
+      ],
+      "severity_guidance": "Completion rates below 80% in a regulated environment is Medium. No training programme at all is High."
+    },
+    {
+      "id": "A.8.2",
+      "category": "Technological Controls",
+      "name": "Privileged access rights",
+      "control_type": "preventive",
+      "objective": "Ensure only authorised users, software components, and services are provided with privileged access rights, and that these are managed and monitored.",
+      "requirements": [
+        "The allocation and use of privileged access rights shall be restricted and managed, authorisation processes for granting, revoking, and reviewing privileged access shall be implemented."
+      ],
+      "audit_considerations": [
+        "Confirm a privileged access register exists listing all admin, DBA, root, and super-user accounts.",
+        "Verify privileged accounts are subject to multi-factor authentication.",
+        "Check that privileged access sessions are logged and periodically reviewed.",
+        "Confirm that privileged accounts are not used for day-to-day activities."
+      ],
+      "test_procedures": [
+        "Extract the privileged access register and confirm it is reviewed at least quarterly.",
+        "Select a sample of 10 privileged accounts and verify MFA is enforced.",
+        "Review privileged session logs for the past 30 days for anomalous activity.",
+        "Confirm that named privileged accounts are not shared between individuals.",
+        "Verify that terminated employees' privileged access was revoked within 24 hours of departure."
+      ],
+      "evidence_types": [
+        "privileged_access_register",
+        "mfa_configuration_evidence",
+        "privileged_session_logs",
+        "access_revocation_records"
+      ],
+      "common_deficiencies": [
+        "Shared admin accounts with no individual accountability.",
+        "Privileged accounts used for routine browsing and email.",
+        "MFA not enforced on privileged accounts.",
+        "No session recording for privileged access to critical systems.",
+        "Privileged access not revoked promptly for leavers."
+      ],
+      "severity_guidance": "Shared privileged accounts or missing MFA on admin accounts in a banking environment is Critical."
+    },
+    {
+      "id": "A.8.9",
+      "category": "Technological Controls",
+      "name": "Configuration management",
+      "control_type": "preventive",
+      "objective": "Ensure hardware, software, services, and networks are configured securely.",
+      "requirements": [
+        "Configurations, including security configurations, of hardware, software, services, and networks shall be established, documented, implemented, monitored, and reviewed."
+      ],
+      "audit_considerations": [
+        "Confirm a configuration baseline (hardening standard) exists for each system type.",
+        "Verify that deviations from the baseline are tracked, approved, and remediated.",
+        "Check that configuration management is integrated with the change management process."
+      ],
+      "test_procedures": [
+        "Obtain configuration baselines for servers, network devices, and endpoints and verify alignment with CIS Benchmarks or equivalent.",
+        "Run a configuration compliance scan against a sample of 5 servers and review the deviation report.",
+        "Verify that any exceptions to the baseline have formal risk acceptance documentation.",
+        "Review the change management log to confirm configuration changes follow the approved change process."
+      ],
+      "evidence_types": [
+        "configuration_baseline_documents",
+        "configuration_scan_reports",
+        "exception_register",
+        "change_management_log"
+      ],
+      "common_deficiencies": [
+        "No documented configuration baseline for key system types.",
+        "Significant deviation from CIS Benchmarks with no formal exceptions.",
+        "Configuration changes made outside the change management process.",
+        "Default vendor credentials not changed on production systems."
+      ],
+      "severity_guidance": "Default credentials on production systems are Critical. No baseline documentation is High."
+    },
+    {
+      "id": "A.8.15",
+      "category": "Technological Controls",
+      "name": "Logging",
+      "control_type": "detective",
+      "objective": "Record events and generate evidence to support future investigations and access control monitoring.",
+      "requirements": [
+        "Logs that record activities, exceptions, faults, and other relevant events shall be produced, stored, protected, and analysed."
+      ],
+      "audit_considerations": [
+        "Confirm that logs are collected from all critical systems and centralised in a SIEM or log management platform.",
+        "Verify that logs are retained for at least 12 months (or as required by regulation).",
+        "Check that log integrity is protected — logs must not be modifiable by the systems that generated them.",
+        "Confirm that privileged user activity is logged and reviewed."
+      ],
+      "test_procedures": [
+        "Identify the log management platform and verify coverage of critical systems (core banking, AD, firewalls, servers).",
+        "Confirm log retention period meets the organisation's policy and regulatory minimum.",
+        "Test log integrity controls — verify logs are written to write-once or append-only storage.",
+        "Review evidence of periodic log review, including privileged access logs.",
+        "Attempt to locate logs for a known event (e.g. a recent password reset) to verify retrievability."
+      ],
+      "evidence_types": [
+        "siem_configuration_report",
+        "log_retention_policy",
+        "log_review_records",
+        "storage_integrity_configuration"
+      ],
+      "common_deficiencies": [
+        "Critical systems not connected to the centralised log platform.",
+        "Log retention below the regulatory minimum.",
+        "Logs modifiable by local administrators, undermining integrity.",
+        "No evidence of regular log review — logs collected but not analysed.",
+        "Clock synchronisation (NTP) not enforced, making event correlation unreliable."
+      ],
+      "severity_guidance": "No logging on critical financial systems is Critical. Logs present but not reviewed is Medium."
+    },
+    {
+      "id": "A.8.16",
+      "category": "Technological Controls",
+      "name": "Monitoring activities",
+      "control_type": "detective",
+      "objective": "Detect anomalous behaviour and potential information security incidents.",
+      "requirements": [
+        "Networks, systems, and applications shall be monitored for anomalous behaviour and appropriate actions taken to evaluate potential information security incidents."
+      ],
+      "audit_considerations": [
+        "Confirm that real-time monitoring is in place for critical systems.",
+        "Verify that alerting thresholds are defined, tested, and tuned to reduce false positives.",
+        "Check that monitoring extends to user behaviour analytics (UBA) for insider threat detection.",
+        "Confirm an on-call or SOC function reviews alerts within defined SLAs."
+      ],
+      "test_procedures": [
+        "Obtain the monitoring coverage matrix and verify all Tier-1 systems are in scope.",
+        "Review alert configuration documentation for critical event types (failed logins, data exfiltration, privilege escalation).",
+        "Select 3 alert types and test that alerts were generated and responded to within SLA for the past 30 days.",
+        "Verify that monitoring includes after-hours and weekend coverage.",
+        "Review the incident register for the past 6 months to confirm monitoring-generated detections."
+      ],
+      "evidence_types": [
+        "monitoring_coverage_matrix",
+        "alert_configuration_report",
+        "alert_response_records",
+        "incident_register"
+      ],
+      "common_deficiencies": [
+        "Monitoring coverage gaps for legacy systems or OT/ATM networks.",
+        "Alert fatigue — too many low-fidelity alerts suppressing genuine detections.",
+        "No after-hours monitoring — SOC only operates 08:00–17:00.",
+        "Monitoring in place but no documented response procedures for alerts."
+      ],
+      "severity_guidance": "No real-time monitoring on internet-facing systems is Critical. Coverage gaps on internal critical systems is High."
+    },
+    {
+      "id": "A.8.24",
+      "category": "Technological Controls",
+      "name": "Use of cryptography",
+      "control_type": "preventive",
+      "objective": "Ensure proper and effective use of cryptography to protect the confidentiality, authenticity, and integrity of information.",
+      "requirements": [
+        "Rules for the effective use of cryptography, including cryptographic key management, shall be defined and implemented."
+      ],
+      "audit_considerations": [
+        "Verify a cryptographic policy exists defining approved algorithms and minimum key lengths.",
+        "Confirm that data at rest on critical systems is encrypted with approved algorithms.",
+        "Check that data in transit is protected using TLS 1.2 or higher.",
+        "Verify that cryptographic keys are managed with a formal key lifecycle process."
+      ],
+      "test_procedures": [
+        "Review the cryptographic policy for approved algorithms (AES-256, RSA-2048+, SHA-256+) and prohibited ones (MD5, DES, RC4, TLS 1.0/1.1).",
+        "Run an SSL/TLS scan against externally facing services and confirm no deprecated protocols are in use.",
+        "Verify that database encryption (TDE or equivalent) is enabled on core banking and customer data stores.",
+        "Review key management procedures for generation, storage, rotation, and destruction of cryptographic keys.",
+        "Confirm that encryption keys are stored separately from the data they protect."
+      ],
+      "evidence_types": [
+        "cryptographic_policy",
+        "tls_scan_report",
+        "database_encryption_configuration",
+        "key_management_procedures",
+        "key_inventory"
+      ],
+      "common_deficiencies": [
+        "TLS 1.0 or 1.1 still enabled on public-facing services.",
+        "MD5 or SHA-1 used for digital signatures.",
+        "Encryption keys stored in the same location as encrypted data.",
+        "No key rotation schedule — keys in use for years without rotation.",
+        "Self-signed certificates in use on production services without a compensating control."
+      ],
+      "severity_guidance": "Deprecated encryption protocols on public-facing banking services is Critical due to PCI DSS and BoG regulatory exposure."
+    },
+    {
+      "id": "A.8.3",
+      "category": "Technological Controls",
+      "name": "Information access restriction",
+      "control_type": "preventive",
+      "objective": "Prevent unauthorised access to information and information processing facilities by restricting access based on access control policy.",
+      "requirements": [
+        "Access to information and application system functions shall be restricted in accordance with the access control policy."
+      ],
+      "audit_considerations": [
+        "Confirm access to sensitive data (customer PII, financial records) is restricted on a need-to-know basis.",
+        "Verify that application-level access controls align with the role matrix.",
+        "Check that sensitive reports and data exports require additional authorisation.",
+        "Confirm that read/write/delete permissions are granular — not all-or-nothing."
+      ],
+      "test_procedures": [
+        "Select 3–5 sensitive data categories (customer accounts, salary data, audit logs) and test that access is limited to defined roles.",
+        "Attempt to access a sensitive function using a standard user account and verify access is denied.",
+        "Review application access logs to identify users accessing data outside their normal patterns.",
+        "Verify that bulk data export functions (report downloads, CSV exports) are restricted and logged."
+      ],
+      "evidence_types": [
+        "access_control_matrix",
+        "application_permission_configuration",
+        "access_logs",
+        "data_export_approval_records"
+      ],
+      "common_deficiencies": [
+        "All authenticated users can access all customer records regardless of business need.",
+        "Bulk export capability available to standard users without approval.",
+        "Application permissions not reviewed when users change roles internally.",
+        "No alerting on anomalous data access volumes."
+      ],
+      "severity_guidance": "Unrestricted access to all customer PII by all staff is Critical under NDPC Ghana and GDPR. Role-based gaps are Medium to High."
+    }
+  ],
+
+  "usage_guidance": {
+    "for_agents": "Reference specific control IDs when mapping audit findings. Use test_procedures as a starting checklist and adapt to the specific system being audited. Always cite the control ID and name in finding reports.",
+    "severity_escalation": "Any finding rated Critical must be reported to the Audit Head within 24 hours regardless of the normal reporting cycle.",
+    "regulatory_note": "For Ecobank Ghana operations, cross-reference A.5.23 and A.8.24 findings against NDPC Ghana Data Protection Act 2012 requirements. CBN Cybersecurity Framework applies for Nigerian operations."
+  }
+}

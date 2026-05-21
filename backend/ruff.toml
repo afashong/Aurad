@@ -1,0 +1,21 @@
+[lint]
+line-length = 120
+select = [
+    "F",  # pyflakes
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "UP", # pyupgrade
+]
+ignore = [
+    "E402",  # Module level imports not at top (many false positives with Flask)
+    "E701",  # Multiple statements on one line
+    "F401",  # Unused imports (many due to conditional imports)
+    "F841",  # Unused variables
+]
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"tests/*" = ["F401", "F841"]
+
+[format]
+indent-style = "space"

@@ -1,0 +1,787 @@
+================================================================================
+  AURA SATELLITE INTEGRATION GUIDE
+  Production Reference -- RHEL 9 / Docker / Nginx
+================================================================================
+
+  Audience   : Dev team / Integration team / DevOps / Super Admin
+  Date       : 2026-04-23
+  Stack      : AURA EPI v1 | Flask 3 | React 18 | PostgreSQL 16 | Redis 7
+               Ollama (Qwen 2.5) | Celery | ChromaDB
+
+================================================================================
+  TABLE OF CONTENTS
+================================================================================
+
+  1.  System Architecture Overview
+  2.  Deployment Topology
+  3.  Launching AURA (Standalone)
+  4.  Authentication -- Shared JWT Model
+  5.  ADERM Integration
+  6.  PreRat Integration
+  7.  ARat Integration
+  8.  Forma (ECAP) Integration
+  9.  Triggering AURA AI Agents from Satellite Apps
+  10. Launching Satellite Apps Separately
+  11. Maximizing Integration Value
+  12. Future: RADAR Dashboard
+  13. Quick Reference -- Ports, URLs, and Networks
+
+================================================================================
+  1. SYSTEM ARCHITECTURE OVERVIEW
+================================================================================
+
+AURA is the central intelligence hub. All satellite applications orbit it.
+They either push data in, pull data out, or both. AURA owns the users, the JWT
+tokens, the AI agents, and the audit evidence vault.
+
+  Data flow:
+
+  PreRat  ----[risk data]--------------------------------------------> AURA
+  ADERM   ----[webhook: approved document]---> AURA --[AI analysis]--> Vault
+  ARat   <----[two-way sync]--------------------------------------------> AURA
+  AURA    ----[exception findings]-----------> Forma --[ECAP Excel]--> Email
+
+  Visual layout (all on one RHEL 9 server):
+
+  +----------------------------------------------------------+
+  |  RHEL 9 Linux Server  (Nginx Reverse Proxy on 80/443)    |
+  |                                                          |
+  |  +--------+  +--------+  +--------+  +---------+        |
+  |  | ADERM  |  | PreRat |  |  ARat  |  |  Forma  |        |
+  |  | :8001  |  | :8002  |  | :8004  |  |  :8003  |        |
+  |  +---+----+  +---+----+  +---+----+  +----+----+        |
+  |      |            |           |            |             |
+  |      +------------+-----------+------------+             |
+  |                              |                           |
+  |               +--------------+-----------+              |
+  |               |    AURA Backend          |              |
+  |               |    Flask :5000           |              |
+  |               |    (aura-backend)        |              |
+  |               +------+----------+--------+              |
+  |                      |          |                        |
+  |             +--------+--+ +-----+------+ +---------+    |
+  |             | Postgres  | |   Redis    | |  Ollama |    |
+  |             |  :5432    | |   :6379    | |  :11434 |    |
+  |             +-----------+ +------------+ +---------+    |
+  |                                                          |
+  |      All services share: aura-net (Docker bridge)        |
+  +----------------------------------------------------------+
+
+
+================================================================================
+  2. DEPLOYMENT TOPOLOGY
+================================================================================
+
+  DOCKER NETWORK
+  --------------
+  All AURA services and all satellite apps run on the same Docker bridge
+  network: aura-net.
+
+  Satellite apps join aura-net as an EXTERNAL network in their own
+  docker-compose.yml. This lets them reach aura-backend:5000 using Docker's
+  internal DNS -- no Nginx round-trip, no firewall rules needed.
+
+  NGINX UPSTREAM MAP
+  ------------------
+  App            | Docker host      | Port | Public URL (Nginx)
+  ---------------|------------------|------|-------------------------------
+  AURA Frontend  | aura-frontend    |   80 | https://aura.ecobank.com
+  AURA Backend   | aura-backend     | 5000 | https://aura.ecobank.com/api/v1/
+  ADERM          | aderm            | 8001 | https://aderm.ecobank.com
+  PreRat         | prerat           | 8002 | https://prerat.ecobank.com
+  Forma          | forma            | 8003 | https://forma.ecobank.com
+  ARat           | arat             | 8004 | https://arat.ecobank.com
+  RADAR (future) | radar            | 8005 | https://radar.ecobank.com
+
+  NOTE: If you do not have DNS configured, replace every ecobank.com reference
+  with the server's IP address and update /etc/hosts on each container.
+
+
+================================================================================
+  3. LAUNCHING AURA (STANDALONE)
+================================================================================
+
+  FIRST-TIME SETUP
+  ----------------
+
+  # 1. Clone the repo
+  git clone <aura-repo-url> /usr/app/aura
+  cd /usr/app/aura/Aura
+
+  # 2. Copy and fill in environment variables
+  cp backend/.env.example backend/.env
+  # Edit backend/.env -- set DB_PASSWORD, JWT_SECRET_KEY, etc.
+
+  # 3. Create the studio volume directory
+  mkdir -p /usr/app/aura/studio/agents/core
+  mkdir -p /usr/app/aura/studio/agents/custom
+  mkdir -p /usr/app/aura/studio/skills
+
+  # 4. Build and start the full stack
+  docker compose up -d --build
+
+  # 5. Run database migrations
+  docker exec aura-backend flask db upgrade
+
+  # 6. Pull the Ollama model (only needed once per host)
+  docker exec aura-ollama ollama pull qwen2.5:7b-instruct
+
+
+  DAY-TO-DAY COMMANDS
+  -------------------
+
+  Start all AURA services:
+    docker compose up -d
+
+  Stop all AURA services (data is preserved):
+    docker compose down
+
+  Restart only the backend (after a code change):
+    docker compose restart aura-backend
+
+  View live logs:
+    docker compose logs -f aura-backend
+    docker compose logs -f aura-worker
+
+  Check health of all services:
+    docker compose ps
+
+  Full teardown including volumes (WARNING: wipes the database):
+    docker compose down -v
+
+
+  VERIFYING AURA IS HEALTHY
+  --------------------------
+  curl http://localhost:5000/health
+  Expected response: {"status": "healthy", ...}
+
+
+================================================================================
+  4. AUTHENTICATION -- SHARED JWT MODEL
+================================================================================
+
+  All satellite apps use AURA's users and AURA's JWT tokens.
+  There is no separate user database per satellite app.
+
+  HOW IT WORKS
+  ------------
+  1. User opens any satellite app.
+  2. The satellite app redirects to AURA's login, OR calls AURA's login
+     endpoint directly and stores the returned JWT.
+  3. Every subsequent API call from the satellite app to AURA carries the
+     JWT in the Authorization header.
+  4. AURA's require_auth middleware validates the JWT on every request.
+
+
+  GETTING A TOKEN (satellite app perspective)
+  -------------------------------------------
+  Request:
+    POST https://aura.ecobank.com/api/v1/auth/login
+    Content-Type: application/json
+    {"username": "john.doe", "password": "UserPassword123"}
+
+  Response:
+    {
+      "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "user": {"id": "...", "username": "john.doe", "role": "auditor"}
+    }
+
+  USING THE TOKEN
+  ---------------
+  Add this header to every request to AURA:
+    Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+  TOKEN LIFETIME
+  --------------
+  Tokens expire after the period set in JWT_ACCESS_TOKEN_EXPIRES in
+  backend/.env (default: 24 hours). On a 401 response, redirect the user
+  to AURA's login page to re-authenticate.
+
+  ROLE REFERENCE
+  --------------
+  Role           | What they can do
+  ---------------|----------------------------------------------------
+  super_admin    | Everything, including agent management
+  audit_head     | All audit operations, approve documents
+  auditor        | Create/edit audits, read evidence
+  auditee        | Submit documents via ADERM only
+
+
+================================================================================
+  5. ADERM INTEGRATION
+================================================================================
+
+  ADERM (Audit Document Exchange and Request Management) is the source of truth
+  for all audit evidence. When an auditor approves a document, ADERM fires a
+  webhook to AURA. AURA receives the document, stores it in the Evidence Vault,
+  and triggers AI agents to analyze it.
+
+  INTEGRATION TYPE: Inbound webhook (ADERM --> AURA)
+
+  STEP 1: Set the shared webhook secret in AURA
+  ----------------------------------------------
+  In backend/.env:
+    ADERM_WEBHOOK_SECRET=<a-long-random-string-shared-with-aderm>
+
+  STEP 2: ADERM fires the webhook on document approval
+  -----------------------------------------------------
+  POST http://aura-backend:5000/api/v1/evidence/webhook
+  Content-Type: application/json
+  X-ADERM-Signature: sha256=<hmac-sha256 of body using shared secret>
+  X-ADERM-Event: document.approved
+
+  {
+    "event": "document.approved",
+    "document_request_id": "DR-2024-00123",
+    "audit_id": "AUD-2024-0045",
+    "document_type": "bank_statement",
+    "filename": "Q3_2024_bank_statement.pdf",
+    "file_url": "https://aderm.ecobank.com/files/DR-2024-00123/Q3_...",
+    "submitted_by": "jane.auditee@ecobank.com",
+    "approved_by": "john.auditor@ecobank.com",
+    "approved_at": "2024-11-15T09:30:00Z",
+    "metadata": {"period": "Q3 2024", "department": "Treasury"}
+  }
+
+  STEP 3: AURA's response
+  -----------------------
+  AURA returns 202 Accepted immediately (processing is async via Celery).
+  ADERM must treat 202 as success. Any other status should trigger a retry.
+
+  RETRY POLICY (recommended for ADERM)
+  -------------------------------------
+  Attempt 1: immediate
+  Attempt 2: 30 seconds later
+  Attempt 3: 2 minutes later
+  Attempt 4: 10 minutes later
+  Give up and alert ops after attempt 4.
+
+  FETCHING EVIDENCE BACK FROM AURA
+  ---------------------------------
+  GET /api/v1/evidence?audit_id=AUD-2024-0045
+  Authorization: Bearer <token>
+
+
+================================================================================
+  6. PRERAT INTEGRATION
+================================================================================
+
+  PreRat (Pre-Risk Assessment Tool) scopes audits by scoring risk across
+  8 categories (Strategic, Operational, Financial, Compliance, Cybersecurity,
+  Reputational, Environmental, Legal) on 1-5 scales.
+
+  CURRENT INTEGRATION: SSO link-out (AURA --> PreRat)
+  ----------------------------------------------------
+  AURA provides a button/link that carries the user's JWT to PreRat:
+
+    https://prerat.ecobank.com/?aura_token=<jwt>&audit_id=<audit_id>
+      &return_url=https://aura.ecobank.com/audits/<audit_id>
+
+  PreRat verifies the token by calling:
+    GET https://aura.ecobank.com/api/v1/auth/verify
+    Authorization: Bearer <jwt>
+
+  If the response "valid" field is false, PreRat redirects to AURA login.
+
+  PLANNED INTEGRATION: Risk assessment push (PreRat --> AURA)
+  -----------------------------------------------------------
+  When a Pre-Risk Assessment is completed, POST it to AURA:
+
+  POST http://aura-backend:5000/api/v1/audits/<audit_id>/risk-assessment
+  Authorization: Bearer <token>
+
+  {
+    "assessment_id": "PRA-2024-00078",
+    "audit_id": "AUD-2024-0045",
+    "assessment_date": "2024-10-01",
+    "risk_categories": {
+      "strategic":     {"likelihood": 3, "impact": 4, "score": 12},
+      "operational":   {"likelihood": 4, "impact": 5, "score": 20},
+      "financial":     {"likelihood": 2, "impact": 5, "score": 10},
+      "compliance":    {"likelihood": 3, "impact": 4, "score": 12},
+      "cybersecurity": {"likelihood": 4, "impact": 5, "score": 20},
+      "reputational":  {"likelihood": 2, "impact": 3, "score":  6},
+      "environmental": {"likelihood": 1, "impact": 2, "score":  2},
+      "legal":         {"likelihood": 3, "impact": 4, "score": 12}
+    },
+    "overall_risk_score": 94,
+    "overall_risk_rating": "HIGH",
+    "focus_areas": ["operational", "cybersecurity"],
+    "notes": "Treasury division flagged for elevated operational risk."
+  }
+
+  WHAT AURA DOES WITH IT: Injects focus_areas and overall_risk_rating into
+  AI agent context prompts so analysis is weighted toward high-risk areas.
+
+
+================================================================================
+  7. ARAT INTEGRATION
+================================================================================
+
+  ARat (Annual Risk Assessment Tool) generates organization-wide risk profiles
+  and the next year's audit plan.
+
+  INTEGRATION TYPE: Full two-way sync
+
+  DIRECTION 1: AURA --> ARat (push completed audit data)
+  -------------------------------------------------------
+  When an audit is marked complete in AURA, AURA calls ARat's ingest endpoint.
+
+  Configure in backend/.env:
+    ARAT_BASE_URL=http://arat:8004
+    ARAT_SERVICE_TOKEN=<shared service account token>
+
+  AURA calls ARat:
+  POST http://arat:8004/api/aura/audits
+  Authorization: Bearer <service-account-token>
+
+  {
+    "audit_id": "AUD-2024-0045",
+    "audit_type": "financial_audit",
+    "entity": "Treasury Division",
+    "period": "2024-Q3",
+    "completed_at": "2024-12-01T17:00:00Z",
+    "overall_rating": "SATISFACTORY",
+    "findings_count": 12,
+    "high_risk_findings": 3,
+    "medium_risk_findings": 6,
+    "low_risk_findings": 3,
+    "key_findings": [
+      {
+        "finding_id": "FND-2024-00312",
+        "category": "financial",
+        "risk_level": "HIGH",
+        "title": "Segregation of duties gap in payment approvals"
+      }
+    ],
+    "compliance_frameworks": ["PCI DSS", "ISO 27001"]
+  }
+
+  DIRECTION 2: ARat --> AURA (push next year's audit plan)
+  ---------------------------------------------------------
+  When ARat generates the annual plan, it pushes it to AURA:
+
+  POST http://aura-backend:5000/api/v1/audits/import-plan
+  Authorization: Bearer <service-account-token>
+
+  {
+    "plan_year": 2025,
+    "generated_at": "2024-12-15T10:00:00Z",
+    "planned_audits": [
+      {
+        "title": "Treasury Division Financial Audit",
+        "audit_type": "financial_audit",
+        "entity": "Treasury Division",
+        "planned_start": "2025-02-01",
+        "planned_end": "2025-02-28",
+        "risk_priority": "HIGH",
+        "assigned_lead": "john.doe",
+        "compliance_scope": ["PCI DSS", "SWIFT CSP"]
+      }
+    ]
+  }
+
+  SERVICE ACCOUNT TOKEN (machine-to-machine auth)
+  ------------------------------------------------
+  Create a dedicated service account in AURA for each satellite app:
+
+  POST /api/v1/auth/service-account
+  Authorization: Bearer <super-admin-token>
+  {"name": "arat-sync-service", "role": "audit_head"}
+
+  Store the returned token in ARat's environment variables.
+  Rotate every 90 days.
+
+
+================================================================================
+  8. FORMA (ECAP) INTEGRATION
+================================================================================
+
+  Forma (ECAP Exception Closure Action Plan Generator) transforms AURA's
+  exception findings into standardized Excel templates and emails them to
+  responsible teams for remediation.
+
+  INTEGRATION TYPE: AURA pushes findings to Forma; Forma calls back to AURA
+
+  STEP 1: Configure Forma's AURA connection
+  -----------------------------------------
+  In Forma's .env:
+    AURA_BASE_URL=http://aura-backend:5000
+    AURA_SERVICE_TOKEN=<forma-service-account-token>
+
+  STEP 2: AURA triggers Forma when exceptions are ready
+  -----------------------------------------------------
+  AURA calls Forma:
+  POST http://forma:8003/api/aura/exceptions
+  Authorization: Bearer <service-account-token>
+
+  {
+    "audit_id": "AUD-2024-0045",
+    "audit_title": "Treasury Division Financial Audit Q3 2024",
+    "audit_lead": "john.doe@ecobank.com",
+    "exceptions": [
+      {
+        "finding_id": "FND-2024-00312",
+        "exception_number": "EXC-001",
+        "category": "Financial Controls",
+        "risk_level": "HIGH",
+        "criteria": "GHS payment dual-approval policy (FIN-2022-14)",
+        "condition": "17 payments above GHS 50,000 approved by one officer.",
+        "cause": "System control bypassed during maintenance window.",
+        "effect": "Potential unauthorized payment risk of GHS 4.2M.",
+        "recommendation": "Implement hard dual-approval in payments system.",
+        "management_response_due": "2025-01-15",
+        "responsible_officer": "treasury.head@ecobank.com"
+      }
+    ],
+    "aura_callback_url":
+      "http://aura-backend:5000/api/v1/findings/FND-2024-00312/ecap-status"
+  }
+
+  STEP 3: Forma's AI maps exceptions and generates the Excel
+  ----------------------------------------------------------
+  1. Forma AI maps each exception field to ECAP template columns.
+  2. Auditor reviews/approves the AI suggestions in Forma's UI.
+  3. Forma generates the Excel file.
+  4. Forma emails it to responsible_officer (cc: audit_lead).
+
+  STEP 4: Forma calls back to AURA
+  --------------------------------
+  POST http://aura-backend:5000/api/v1/findings/<finding_id>/ecap-status
+  Authorization: Bearer <service-account-token>
+
+  {
+    "finding_id": "FND-2024-00312",
+    "ecap_reference": "ECAP-2024-00312",
+    "status": "distributed",
+    "distributed_at": "2024-12-02T14:00:00Z",
+    "distributed_to": ["treasury.head@ecobank.com"],
+    "excel_filename": "ECAP_FND-2024-00312_Treasury.xlsx"
+  }
+
+  AURA marks the finding as ecap_distributed in the audit record.
+
+
+================================================================================
+  9. TRIGGERING AURA AI AGENTS FROM SATELLITE APPS
+================================================================================
+
+  AI agent execution is internal to AURA. Satellite apps cannot call agents
+  directly, but they can trigger analysis by hitting AURA's processing endpoints.
+
+  TRIGGER DOCUMENT ANALYSIS
+  --------------------------
+  POST /api/v1/docs/<document_id>/analyze
+  Authorization: Bearer <token>
+  {"document_type": "bank_statement", "audit_id": "AUD-2024-0045"}
+
+  AURA will:
+  1. Match agents whose triggers fit document_type: bank_statement.
+  2. Run them asynchronously via Celery.
+  3. Store results linked to the document and audit.
+
+  POLLING FOR AGENT RESULTS
+  --------------------------
+  GET /api/v1/docs/<document_id>/analyses
+  Authorization: Bearer <token>
+
+  Response:
+  {
+    "analyses": [
+      {
+        "agentId": "financial-analysis-agent-001",
+        "agentName": "Financial Statement Analyser",
+        "analysisText": "...",
+        "confidenceScore": 0.87,
+        "executionTimeMs": 4320,
+        "createdAt": "2024-11-15T09:35:12Z"
+      }
+    ]
+  }
+
+  REAL-TIME UPDATES VIA WEBSOCKET (advanced)
+  -------------------------------------------
+  Connect to: wss://aura.ecobank.com/api/ws
+
+  Send:
+    {"type": "subscribe", "channel": "audit:AUD-2024-0045", "token": "<jwt>"}
+
+  Receive on agent completion:
+    {"type": "agent.completed", "agentId": "...", "confidenceScore": 0.87}
+
+  Use this instead of polling for a real-time user experience.
+
+
+================================================================================
+  10. LAUNCHING SATELLITE APPS SEPARATELY
+================================================================================
+
+  Each satellite app has its own docker-compose.yml. They join the existing
+  aura-net as an EXTERNAL network.
+
+  TEMPLATE docker-compose.yml (example for ADERM)
+  ------------------------------------------------
+  services:
+    aderm:
+      build: .
+      container_name: aderm
+      restart: unless-stopped
+      ports:
+        - "8001:8001"
+      environment:
+        AURA_BASE_URL: http://aura-backend:5000
+        AURA_WEBHOOK_SECRET: <shared-secret>
+        AURA_SERVICE_TOKEN: <aderm-service-account-token>
+        APP_PORT: 8001
+      networks:
+        - aura-net
+
+  networks:
+    aura-net:
+      external: true
+      name: aura_aura-net   # Docker prefixes the compose project name
+
+  IMPORTANT: The network name includes the Docker Compose project name.
+  Confirm the exact name with:
+    docker network ls | grep aura
+
+  STARTING A SATELLITE APP
+  ------------------------
+  cd /usr/app/aderm
+  docker compose up -d --build
+
+  Verify it joined the AURA network:
+  docker network inspect aura_aura-net | grep aderm
+
+  RECOMMENDED BOOT ORDER
+  ----------------------
+  # 1. Start AURA first (everything depends on it)
+  cd /usr/app/Aura && docker compose up -d
+
+  # 2. Wait for AURA to be healthy
+  docker compose ps   # all services should show "healthy"
+
+  # 3. Start satellite apps (order among them does not matter)
+  cd /usr/app/aderm  && docker compose up -d
+  cd /usr/app/prerat && docker compose up -d
+  cd /usr/app/arat   && docker compose up -d
+  cd /usr/app/forma  && docker compose up -d
+
+  STOPPING A SATELLITE APP WITHOUT AFFECTING AURA
+  ------------------------------------------------
+  cd /usr/app/aderm
+  docker compose down    # stops aderm only; AURA keeps running
+
+  STOPPING EVERYTHING CLEANLY
+  ----------------------------
+  cd /usr/app/forma  && docker compose down
+  cd /usr/app/arat   && docker compose down
+  cd /usr/app/prerat && docker compose down
+  cd /usr/app/aderm  && docker compose down
+  cd /usr/app/Aura   && docker compose down   # AURA last
+
+  REQUIRED ENVIRONMENT VARIABLES (every satellite app)
+  -----------------------------------------------------
+  Variable              | Value                         | Purpose
+  ----------------------|-------------------------------|--------------------
+  AURA_BASE_URL         | http://aura-backend:5000      | Internal API calls
+  AURA_PUBLIC_URL       | https://aura.ecobank.com      | Browser redirects
+  AURA_SERVICE_TOKEN    | <service-account-jwt>         | M2M authentication
+  AURA_WEBHOOK_SECRET   | <shared-secret>               | HMAC verification
+
+
+================================================================================
+  11. MAXIMIZING INTEGRATION VALUE
+================================================================================
+
+  11.1 USE THE INTERNAL DOCKER URL FOR ALL SERVER-TO-SERVER CALLS
+  ---------------------------------------------------------------
+  Never route machine-to-machine calls through Nginx. Use:
+    http://aura-backend:5000   (good)
+  Not:
+    https://aura.ecobank.com   (bad -- adds Nginx latency and TLS overhead)
+
+  The internal path also bypasses external rate limiting and works even if
+  Nginx is restarting.
+
+  11.2 ALWAYS USE A SERVICE ACCOUNT JWT -- NEVER HARDCODE CREDENTIALS
+  --------------------------------------------------------------------
+  Satellite apps must never store usernames and passwords. Use a service
+  account JWT issued by AURA's Super Admin and rotated every 90 days.
+
+  11.3 HANDLE 401 AND 403 EXPLICITLY
+  ------------------------------------
+  401 Unauthorized  -- Token missing or expired.
+    --> Redirect user to AURA login, or refresh the service token.
+  403 Forbidden     -- User authenticated but wrong role.
+    --> Show "You do not have permission" and advise contacting the audit head.
+
+  11.4 WEBHOOK RELIABILITY -- RETURN 202 FAST, PROCESS ASYNC
+  -----------------------------------------------------------
+  AURA's webhook handler returns 202 Accepted immediately and processes the
+  document in the background via Celery. Satellite apps calling AURA's webhook
+  endpoint must receive a response within 5 seconds or retry with backoff.
+  Do NOT wait for analysis results synchronously.
+
+  11.5 RESPECT AURA'S RATE LIMITS
+  ---------------------------------
+  Nginx rate limits:
+    api_limit  : 10 requests/second per IP (burst 20)
+    auth_limit :  5 requests/second per IP for /auth endpoints
+
+  Satellite apps doing bulk operations (e.g., ARat pushing 50 audit records)
+  must cap themselves at 8 requests/second and implement exponential backoff
+  on 429 Too Many Requests:
+
+    Attempt 1: immediate
+    Attempt 2: 1 second wait
+    Attempt 3: 2 seconds wait
+    Attempt 4: 4 seconds wait
+    Give up after attempt 4 and alert ops.
+
+  11.6 USE AUDIT_ID AS THE UNIVERSAL JOIN KEY
+  --------------------------------------------
+  Every object in every satellite app that relates to a specific audit must
+  carry the audit_id from AURA. This is the primary foreign key that lets
+  AURA correlate data across systems. Never invent your own audit reference
+  numbers -- always use the one AURA assigned.
+
+  11.7 PRE-FETCH AND CACHE REFERENCE DATA
+  ----------------------------------------
+  Satellite apps should cache the following AURA reference data locally and
+  refresh every 15 minutes:
+    - Active audits:     GET /api/v1/audits?status=active
+    - User list:         GET /api/v1/users
+    - Document types and audit types (static -- cache until restart)
+
+  This prevents hammering AURA's API for data that rarely changes.
+
+  11.8 SURFACE AI ANALYSIS RESULTS IN SATELLITE APP UIs
+  -------------------------------------------------------
+  The most impactful pattern: after AURA's agents analyze a document, show
+  the results in the satellite app that originated the document.
+
+  Examples:
+  - ADERM shows: "AURA AI Analysis: 3 findings (1 HIGH, 2 MEDIUM) -- View"
+  - Forma pre-fills ECAP fields with AI-extracted condition/cause/effect text
+
+  Fetch results:
+    GET /api/v1/docs/<document_id>/analyses
+    --> Poll every 10 seconds for up to 5 minutes, or use WebSocket.
+
+  11.9 LINK BACK TO AURA FROM EVERY SATELLITE APP
+  -------------------------------------------------
+  Every satellite app UI should have a persistent "Open in AURA" link:
+
+    https://aura.ecobank.com/audits/<audit_id>
+    https://aura.ecobank.com/audits/<audit_id>/evidence
+    https://aura.ecobank.com/findings/<finding_id>
+
+  Pass the JWT as a query parameter for auto-authentication:
+    https://aura.ecobank.com/audits/AUD-2024-0045?token=<jwt>
+
+
+================================================================================
+  12. FUTURE: RADAR DASHBOARD
+================================================================================
+
+  RADAR will be a React + Grafana dashboard for real-time operational
+  intelligence across the entire audit ecosystem.
+
+  PLANNED CONNECTIONS TO AURA
+  ----------------------------
+
+  A. React frontend polls AURA's metrics endpoint:
+     GET /api/v1/system/metrics
+     Authorization: Bearer <service-account-token>
+
+     Returns:
+     {
+       "active_audits": 12,
+       "pending_evidence": 34,
+       "ai_analyses_today": 87,
+       "agent_success_rate_7d": 0.94,
+       "avg_agent_execution_ms": 3200,
+       "open_findings": 156,
+       "ecap_overdue": 8
+     }
+
+  B. Grafana connects to AURA's PostgreSQL with a read-only user:
+     Host:     db:5432
+     Database: aura_db
+     User:     radar_readonly
+     SSL Mode: require
+
+     Create the read-only user:
+       CREATE USER radar_readonly WITH PASSWORD '<password>';
+       GRANT CONNECT ON DATABASE aura_db TO radar_readonly;
+       GRANT USAGE ON SCHEMA public TO radar_readonly;
+       GRANT SELECT ON ALL TABLES IN SCHEMA public TO radar_readonly;
+
+     Key tables RADAR will query:
+       audits, findings, ai_analyses, agent_execution_logs, documents, evidence
+
+  C. RADAR joins aura-net exactly like other satellite apps (see Section 10).
+     Add to nginx.conf:
+       upstream radar_app { server radar:8005 max_fails=3 fail_timeout=30s; }
+
+
+================================================================================
+  13. QUICK REFERENCE -- PORTS, URLS, AND NETWORKS
+================================================================================
+
+  INTERNAL DOCKER URLS (server-to-server, fastest path)
+  ------------------------------------------------------
+  Service        | Internal URL
+  ---------------|-----------------------------------
+  AURA API       | http://aura-backend:5000
+  ADERM          | http://aderm:8001
+  PreRat         | http://prerat:8002
+  Forma          | http://forma:8003
+  ARat           | http://arat:8004
+  RADAR (future) | http://radar:8005
+
+  PUBLIC URLS (user-facing, through Nginx)
+  -----------------------------------------
+  Service   | Public URL
+  ----------|-----------------------------------
+  AURA      | https://aura.ecobank.com
+  AURA API  | https://aura.ecobank.com/api/v1/
+  ADERM     | https://aderm.ecobank.com
+  PreRat    | https://prerat.ecobank.com
+  Forma     | https://forma.ecobank.com
+  ARat      | https://arat.ecobank.com
+
+  AURA API ENDPOINTS USED BY SATELLITE APPS
+  ------------------------------------------
+  Endpoint                                    | Method | Who uses it
+  --------------------------------------------|--------|-------------------
+  /api/v1/auth/login                          | POST   | All apps
+  /api/v1/auth/verify                         | GET    | PreRat
+  /api/v1/auth/service-account                | POST   | Super Admin setup
+  /api/v1/evidence/webhook                    | POST   | ADERM
+  /api/v1/evidence?audit_id=                  | GET    | ADERM
+  /api/v1/audits/<id>/risk-assessment         | POST   | PreRat (planned)
+  /api/v1/audits/import-plan                  | POST   | ARat
+  /api/v1/audits                              | GET    | ARat, RADAR
+  /api/v1/docs/<id>/analyze                   | POST   | ADERM trigger
+  /api/v1/docs/<id>/analyses                  | GET    | ADERM, Forma
+  /api/v1/findings/<id>/ecap-status           | POST   | Forma callback
+  /api/v1/system/metrics                      | GET    | RADAR
+
+  DOCKER NETWORK COMMANDS
+  -------------------------
+  # Confirm AURA network name
+  docker network ls | grep aura
+
+  # Inspect which containers are on the network
+  docker network inspect aura_aura-net
+
+  # Manually connect a running container
+  docker network connect aura_aura-net <container-name>
+
+================================================================================
+  For deployment issues    --> docs/DEPLOYMENT_LINUX.md
+  For AURA runbook         --> docs/RUNBOOK.md
+  For AI agent config      --> docs/SKILLS_AGENTS_STUDIO.md
+================================================================================

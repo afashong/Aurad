@@ -1,0 +1,1356 @@
+openapi: "3.0.3"
+info:
+  title: AURA Audit Intelligence Platform API
+  description: |
+    Backend API for AURA — Enterprise Audit Intelligence Platform used by Ecobank.
+
+    **Authentication**: All protected endpoints require a `Bearer <token>` header.
+    Obtain a token via `POST /api/auth/login`. Access tokens expire after 15 minutes;
+    use `POST /api/auth/refresh` (cookie-based) to rotate them transparently.
+
+    **Roles**:
+    - `super_admin` — full access
+    - `audit_head` — department-scoped access, can approve reports and close findings
+    - `auditor` — assigned-audit access only
+
+  version: "1.0.0"
+  contact:
+    name: AURA Platform Team
+    email: noreply@ecobank.com
+
+servers:
+  - url: /api
+    description: AURA Backend API
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+
+    PaginatedMeta:
+      type: object
+      properties:
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        firstName:
+          type: string
+        lastName:
+          type: string
+        role:
+          type: string
+          enum: [auditor, audit_head, super_admin]
+        department:
+          type: string
+        isActive:
+          type: boolean
+        isErased:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    Audit:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        auditCode:
+          type: string
+          example: AUD-089
+        name:
+          type: string
+        description:
+          type: string
+        auditType:
+          type: string
+          enum: [retail_banking, hr_audit, finance_audit, it_audit, compliance_audit,
+                 operations_audit, treasury_audit, credit_audit, risk_audit, branch_audit]
+        status:
+          type: string
+          enum: [planning, fieldwork, reporting, completed, cancelled]
+        priority:
+          type: string
+          enum: [low, medium, high, critical]
+        riskLevel:
+          type: string
+          enum: [low, medium, high, critical]
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        department:
+          type: string
+        assignedTo:
+          type: string
+          format: uuid
+        plannedStartDate:
+          type: string
+          format: date
+        plannedEndDate:
+          type: string
+          format: date
+        findingsCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    Finding:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        auditId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        severity:
+          type: string
+          enum: [critical, high, medium, low, informational]
+        status:
+          type: string
+          enum: [open, in_progress, resolved, closed]
+        category:
+          type: string
+        controlReference:
+          type: string
+        ownerId:
+          type: string
+          format: uuid
+        remediationDeadline:
+          type: string
+          format: date
+        remediationNotes:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Report:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        auditId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          type: string
+          enum: [draft, submitted, approved, rejected]
+        reportType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ComplianceScore:
+      type: object
+      properties:
+        overallScore:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 100
+        grade:
+          type: string
+          enum: [A, B, C, D, F, "N/A"]
+        trend:
+          type: number
+        dimensions:
+          type: object
+          properties:
+            auditProgress:
+              type: number
+            findingResolution:
+              type: number
+            onTimeRate:
+              type: number
+            reportApproval:
+              type: number
+        byType:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+              score:
+                type: number
+              grade:
+                type: string
+              audits:
+                type: integer
+              findings:
+                type: integer
+              openFindings:
+                type: integer
+        kpis:
+          type: object
+          properties:
+            openCritical:
+              type: integer
+            openHigh:
+              type: integer
+            overdueAudits:
+              type: integer
+            pendingReports:
+              type: integer
+            totalAudits:
+              type: integer
+            completedAudits:
+              type: integer
+
+security:
+  - BearerAuth: []
+
+paths:
+
+  # ── Authentication ──────────────────────────────────────────────────────────
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate user and obtain tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  example: john.doe
+                password:
+                  type: string
+                  format: password
+                totp_code:
+                  type: string
+                  description: Required when 2FA is enabled
+                  example: "123456"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    description: JWT access token (15 min TTL)
+                  user:
+                    $ref: "#/components/schemas/User"
+                  requiresMfa:
+                    type: boolean
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Rotate access token using HttpOnly refresh token cookie
+      security: []
+      description: |
+        Reads the `aura_refresh` HttpOnly cookie (set on login).
+        Issues a new access token + refresh token pair.
+        The old refresh token is revoked (one-time use).
+      responses:
+        "200":
+          description: New token pair issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+        "401":
+          description: Refresh token missing, invalid, or revoked
+
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke tokens and clear session cookies
+      responses:
+        "200":
+          description: Logged out successfully
+
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current authenticated user profile
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+
+  /auth/2fa/setup:
+    post:
+      tags: [Authentication, 2FA]
+      summary: Initiate TOTP 2FA setup — returns QR code
+      description: |
+        Generates a new TOTP secret and returns a QR code PNG as base64.
+        2FA is NOT activated until `/auth/2fa/verify-setup` is called with a valid code.
+      responses:
+        "200":
+          description: QR code and secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                    description: Base32 TOTP secret
+                  qrCode:
+                    type: string
+                    description: "data:image/png;base64,... PNG QR code"
+
+  /auth/2fa/verify-setup:
+    post:
+      tags: [Authentication, 2FA]
+      summary: Confirm 2FA setup and activate it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: 2FA activated, backup codes returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  backupCodes:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          description: Invalid TOTP code
+
+  /auth/2fa/disable:
+    post:
+      tags: [Authentication, 2FA]
+      summary: Disable 2FA (requires password confirmation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+      responses:
+        "200":
+          description: 2FA disabled
+
+  /auth/2fa/backup-codes:
+    post:
+      tags: [Authentication, 2FA]
+      summary: Regenerate backup codes (requires TOTP confirmation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        "200":
+          description: New backup codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  backupCodes:
+                    type: array
+                    items:
+                      type: string
+
+  /auth/activity:
+    get:
+      tags: [Authentication]
+      summary: Get audit activity feed (role-scoped)
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 30
+            maximum: 100
+        - name: resource_type
+          in: query
+          schema:
+            type: string
+            enum: [audits, reports, findings, chat, authentication]
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: success
+          in: query
+          schema:
+            type: boolean
+        - name: user_id
+          in: query
+          description: super_admin only
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Activity entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activity:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+
+  # ── Audits ─────────────────────────────────────────────────────────────────
+
+  /audits:
+    get:
+      tags: [Audits]
+      summary: List audits (role-scoped)
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: assigned_to
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        "200":
+          description: Paginated audit list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedMeta"
+                  - type: object
+                    properties:
+                      audits:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Audit"
+    post:
+      tags: [Audits]
+      summary: Create a new audit
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, auditType]
+              properties:
+                name:
+                  type: string
+                auditType:
+                  type: string
+                description:
+                  type: string
+                department:
+                  type: string
+                priority:
+                  type: string
+                  enum: [low, medium, high, critical]
+                riskLevel:
+                  type: string
+                  enum: [low, medium, high, critical]
+                plannedStartDate:
+                  type: string
+                  format: date
+                plannedEndDate:
+                  type: string
+                  format: date
+                assignedTo:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Audit created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Audit"
+
+  /audits/{audit_id}:
+    get:
+      tags: [Audits]
+      summary: Get a single audit by ID or audit code
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Audit details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Audit"
+        "404":
+          description: Not found
+    put:
+      tags: [Audits]
+      summary: Update an audit
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Audit"
+      responses:
+        "200":
+          description: Updated audit
+    delete:
+      tags: [Audits]
+      summary: Delete an audit (super_admin only)
+      parameters:
+        - name: audit_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /audits/compliance-score:
+    get:
+      tags: [Audits]
+      summary: Compute compliance health score (Redis-cached, 15 min TTL)
+      description: |
+        Returns weighted compliance score (0–100) derived from:
+        - Audit progress (25%)
+        - Finding resolution rate (35%)
+        - On-time completion rate (20%)
+        - Report approval rate (20%)
+
+        Result is cached per user/role in Redis for 15 minutes.
+      responses:
+        "200":
+          description: Compliance score
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceScore"
+
+  # ── Findings ───────────────────────────────────────────────────────────────
+
+  /findings:
+    get:
+      tags: [Findings]
+      summary: List findings (role-scoped)
+      parameters:
+        - name: audit_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: severity
+          in: query
+          schema:
+            type: string
+            enum: [critical, high, medium, low, informational]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, in_progress, resolved, closed]
+        - name: owner_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        "200":
+          description: Paginated findings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedMeta"
+                  - type: object
+                    properties:
+                      findings:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Finding"
+    post:
+      tags: [Findings]
+      summary: Create a finding
+      description: |
+        Automatically sends an email alert to audit heads for critical/high severity findings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [auditId, title, severity]
+              properties:
+                auditId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                description:
+                  type: string
+                severity:
+                  type: string
+                  enum: [critical, high, medium, low, informational]
+                category:
+                  type: string
+                controlReference:
+                  type: string
+                ownerId:
+                  type: string
+                  format: uuid
+                remediationDeadline:
+                  type: string
+                  format: date
+                  example: "2026-06-30"
+                remediationNotes:
+                  type: string
+      responses:
+        "201":
+          description: Finding created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Finding"
+
+  /findings/{finding_id}:
+    get:
+      tags: [Findings]
+      summary: Get a single finding
+      parameters:
+        - name: finding_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Finding details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Finding"
+    put:
+      tags: [Findings]
+      summary: Update a finding
+      parameters:
+        - name: finding_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Finding"
+      responses:
+        "200":
+          description: Updated finding
+    delete:
+      tags: [Findings]
+      summary: Delete a finding (super_admin only)
+      parameters:
+        - name: finding_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /findings/{finding_id}/resolve:
+    post:
+      tags: [Findings]
+      summary: Mark finding as resolved
+      parameters:
+        - name: finding_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Finding resolved
+
+  /findings/{finding_id}/close:
+    post:
+      tags: [Findings]
+      summary: Close a finding (audit_head / super_admin only)
+      parameters:
+        - name: finding_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Finding closed
+        "403":
+          description: Insufficient role
+
+  # ── Reports ────────────────────────────────────────────────────────────────
+
+  /reports:
+    get:
+      tags: [Reports]
+      summary: List reports (role-scoped)
+      parameters:
+        - name: audit_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Report list
+    post:
+      tags: [Reports]
+      summary: Create / generate a report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [auditId, title]
+              properties:
+                auditId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                reportType:
+                  type: string
+      responses:
+        "201":
+          description: Report created
+
+  /reports/{report_id}:
+    get:
+      tags: [Reports]
+      summary: Get a report by ID
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Report details
+    put:
+      tags: [Reports]
+      summary: Update a report
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated report
+
+  /reports/{report_id}/submit:
+    post:
+      tags: [Reports]
+      summary: Submit report for approval
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Report submitted
+
+  /reports/{report_id}/approve:
+    post:
+      tags: [Reports]
+      summary: Approve a report (audit_head / super_admin only)
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Approved
+
+  /reports/{report_id}/reject:
+    post:
+      tags: [Reports]
+      summary: Reject a report (audit_head / super_admin only)
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Rejected
+
+  # ── Users ──────────────────────────────────────────────────────────────────
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List users (super_admin / audit_head)
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+        - name: department
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: User list
+    post:
+      tags: [Users]
+      summary: Create a user (super_admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, role, department]
+              properties:
+                username:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                firstName:
+                  type: string
+                lastName:
+                  type: string
+                role:
+                  type: string
+                  enum: [auditor, audit_head, super_admin]
+                department:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        "201":
+          description: User created
+
+  /users/{user_id}:
+    get:
+      tags: [Users]
+      summary: Get a user by ID
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: User details
+    put:
+      tags: [Users]
+      summary: Update a user
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated
+    delete:
+      tags: [Users]
+      summary: Delete a user (super_admin only)
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /users/{user_id}/erase:
+    post:
+      tags: [Users]
+      summary: Erase user personal data while preserving audit history
+      description: |
+        Super-admin GDPR-style erasure endpoint. The user row remains so audit
+        logs and historical foreign keys stay intact, but direct personal data,
+        onboarding profile data, password hash, avatar, and 2FA secrets are
+        anonymized. Requires `confirm: ERASE`.
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm:
+                  type: string
+                  enum: [ERASE]
+      responses:
+        "200":
+          description: User personal data erased
+        "400":
+          description: Missing confirmation or self-erasure attempt
+        "409":
+          description: User has already been erased
+
+  # ── Chat / RAG ─────────────────────────────────────────────────────────────
+
+  /chat/:
+    post:
+      tags: [Chat & RAG]
+      summary: Conversational chat with RAG-augmented context
+      description: |
+        Sends a message to the Ollama LLM, optionally augmented with ChromaDB
+        vector search results. Supports streaming SSE responses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                history:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+                context:
+                  type: object
+                  properties:
+                    currentAudit:
+                      type: object
+                    userRole:
+                      type: string
+                    taskType:
+                      type: string
+                stream:
+                  type: boolean
+                  default: true
+                use_rag:
+                  type: boolean
+                  default: true
+                n_results:
+                  type: integer
+                  default: 5
+                  maximum: 20
+      responses:
+        "200":
+          description: |
+            Non-streaming: JSON response.
+            Streaming: `text/event-stream` with `data: {"token": "...", "done": false}` events,
+            terminated by `data: {"token": "", "done": true, "sources": [...]}`.
+
+  /chat/upload:
+    post:
+      tags: [Chat & RAG]
+      summary: Upload a document into the RAG vector store
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF, DOCX, XLSX, TXT, MD, CSV (max 50 MB)
+                category:
+                  type: string
+                  default: other
+                collection:
+                  type: string
+                  default: audit_policies
+                audit_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Uploaded and indexed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  docId:
+                    type: string
+                  charsIndexed:
+                    type: integer
+                  collection:
+                    type: string
+
+  /chat/search:
+    get:
+      tags: [Chat & RAG]
+      summary: Semantic search across documents, audits, and findings
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: n_results
+          in: query
+          schema:
+            type: integer
+            default: 5
+        - name: collections
+          in: query
+          description: Comma-separated collection names
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  query:
+                    type: string
+                  results:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+
+  # ── Integrations (Webhooks) ────────────────────────────────────────────────
+
+  /integrations/aderm/webhook/document-approved:
+    post:
+      tags: [Integrations]
+      summary: ADERM webhook — document approved
+      description: |
+        Called by ADERM when a document is approved.
+        Requires `X-ADERM-Secret` header matching `ADERM_WEBHOOK_SECRET`.
+      security: []
+      parameters:
+        - name: X-ADERM-Secret
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [documentType, documentName]
+              properties:
+                documentType:
+                  type: string
+                  enum: [evidence, policy, report, other]
+                documentName:
+                  type: string
+                auditId:
+                  type: string
+                fileSize:
+                  type: integer
+      responses:
+        "200":
+          description: Webhook processed
+        "400":
+          description: Validation error
+        "401":
+          description: Invalid secret
+
+  /integrations/aderm/webhook/document-rejected:
+    post:
+      tags: [Integrations]
+      summary: ADERM webhook — document rejected
+      security: []
+      parameters:
+        - name: X-ADERM-Secret
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [documentName]
+              properties:
+                documentName:
+                  type: string
+                reason:
+                  type: string
+                auditId:
+                  type: string
+      responses:
+        "200":
+          description: Webhook processed
+
+  /integrations/verify-sso:
+    post:
+      tags: [Integrations]
+      summary: Verify SSO token for integrated apps (ADERM, PreRat, ARat, Forma)
+      description: |
+        Called server-to-server by integrated apps to validate an AURA JWT.
+        Requires `X-Integration-Secret` header matching `INTEGRATION_SHARED_SECRET`.
+      security: []
+      parameters:
+        - name: X-Integration-Secret
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        "200":
+          description: Token valid
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  user:
+                    $ref: "#/components/schemas/User"
+        "401":
+          description: Token invalid or expired
+
+  # ── System ─────────────────────────────────────────────────────────────────
+
+  /system/health:
+    get:
+      tags: [System]
+      summary: Full system health check (super_admin only)
+      responses:
+        "200":
+          description: System health status
+
+  /system/config:
+    get:
+      tags: [System]
+      summary: Get system configuration (super_admin only)
+      responses:
+        "200":
+          description: System config
+    put:
+      tags: [System]
+      summary: Update system configuration (super_admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Updated
+
+  /system/permissions:
+    get:
+      tags: [System]
+      summary: Get role permissions matrix (super_admin only)
+      responses:
+        "200":
+          description: Permissions matrix
+    post:
+      tags: [System]
+      summary: Grant a permission to a role (super_admin only)
+      responses:
+        "201":
+          description: Permission granted
+    delete:
+      tags: [System]
+      summary: Revoke a permission (super_admin only)
+      responses:
+        "200":
+          description: Permission revoked

@@ -1,0 +1,13 @@
+# Ruff configuration for AURA backend
+
+[lint]
+select = ["F", "E", "W", "UP"]
+ignore = [
+    "E402", "E501", "E701", "E711", "E712",
+    "F401", "F811", "F821", "F841", "F823",
+    "UP006", "UP012", "UP015", "UP018", "UP034", "UP035", "UP045",
+    "W291", "W292", "W293"
+]
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401"]

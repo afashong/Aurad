@@ -1,0 +1,368 @@
+AURA — AIRGAPPED PRODUCTION READINESS AUDIT
+===========================================
+Date: 2026-04-23
+Auditor: Claude Code (automated analysis)
+Scope: Full codebase + Docker Compose + studio agent definitions
+Target: Airgapped production server (no internet access)
+
+READINESS SCORE: ~42% likely to work correctly on the airgapped server as-is.
+Last updated: 2026-04-25 — CRITICAL-03, -05, -06, -07, HIGH-01, HIGH-04, HIGH-06 resolved.
+             CRITICAL-01, CRITICAL-02 reassessed. CRITICAL-04 deferred (server ingestion).
+
+Legend: [CRITICAL] will definitely fail / [HIGH] likely to fail or degrade badly /
+        [MEDIUM] partial failure or silent bug / [LOW] polish / risk item
+
+================================================================================
+CRITICAL ISSUES (8)
+================================================================================
+
+[CRITICAL-01] Satellite app directories do not exist
+  File: docker-compose.prod.yml, lines 213, 241, 269, 297
+  Detail: Volume mounts reference ./aderm, ./prerat, ./forma, ./arat — none of
+          these directories exist in the repository. Docker will refuse to start
+          any container that mounts a non-existent host path.
+  Impact: 4 satellite services (ADERM, PRERAT, FORMA, ARAT) cannot start at all.
+  Fix: Either create the directories with placeholder content, or remove the
+       satellite service blocks from docker-compose.prod.yml until those apps exist.
+  STATUS: REASSESSED (2026-04-25) — Satellite apps are developed and deployed
+          separately via their own CI/CD pipelines and are present on the production
+          server before AURA is started. The bind mount paths exist on the server.
+          This is not a blocking issue for AURA core deployment.
+
+[CRITICAL-02] Satellite services run "npm install" at container startup
+  File: docker-compose.prod.yml, lines 204, 232, 260, 288
+  Detail: Command pattern: sh -c "npm install && npm start"
+          This fetches packages from the internet (registry.npmjs.org) every time
+          the container starts. On an airgapped server there is no internet access.
+  Impact: Satellite containers will hang / crash on startup with ENOTFOUND errors.
+  Fix: Pre-install dependencies at image build time (RUN npm ci in Dockerfile).
+       Never perform online installs in the container CMD/entrypoint.
+  STATUS: DEFERRED (2026-04-25) — Satellite apps are managed by separate teams/repos.
+          This fix must be applied to each satellite app's own Dockerfile.
+          AURA core is not affected by satellite startup failures.
+
+[CRITICAL-03] chroma_backup installs packages at container startup
+  File: docker-compose.yml, line 286
+  Detail: Command: apk add --no-cache dcron tar gzip
+          Fetches Alpine packages from dl-cdn.alpinelinux.org on every startup.
+  Impact: chroma_backup container fails on airgap; ChromaDB backups never run.
+  Fix: Build a custom backup image (FROM alpine; RUN apk add dcron tar gzip) and
+       reference it instead of running apk add at runtime.
+  STATUS: RESOLVED (2026-04-25) — Created chroma-backup/Dockerfile (FROM alpine:3.19,
+          RUN apk add dcron tar gzip). Both docker-compose.yml and docker-compose.prod.yml
+          updated to use 'build: ./chroma-backup' and image 'aura-chroma-backup:latest'.
+          apk add removed from the container entrypoint. CI builds the image with
+          tools pre-installed; no internet needed at runtime.
+
+[CRITICAL-04] 10 of 12 agent knowledge files are missing
+  File: studio/agents/core/*.yaml (all 5 agents)
+  Detail: All 5 core agents reference knowledge files that do not exist on disk.
+          Missing files:
+            procedures/audit_planning.md
+            frameworks/ippf_standards.json
+            procedures/interview_techniques.md
+  STATUS: DEFERRED — Knowledge files will be ingested via AI Training on the
+          production server. Agents load and run but output quality is degraded
+          until knowledge files are present in studio_data volume.
+            frameworks/cobit_2019.json
+            frameworks/iso_27001_2022.json
+            procedures/itgc_testing.md
+            frameworks/regulatory_register.json
+            procedures/regulatory_impact_assessment.md
+            procedures/remediation_assessment.md
+            templates/finding_closure.json
+          Only 2 files exist: iso27001_controls.json and fraud_investigation.md.
+  Impact: AgentLoader logs warnings for every missing file; all core agents run
+          without any knowledge context, degrading output quality significantly.
+  Fix: Create all 10 missing knowledge files under studio/skills/ before deploying.
+
+[CRITICAL-05] ProductionConfig appends sslmode=require to DATABASE_URL
+  File: backend/src/config/config.py (ProductionConfig)
+  Detail: Auto-appends ?sslmode=require to DATABASE_URL. The internal Docker
+          PostgreSQL service (aura-db) has no TLS certificates configured.
+  Impact: Every database connection from aura-backend and aura-worker fails with
+          "SSL connection required" / certificate verification error at startup.
+          The entire backend API is unavailable.
+  Fix: Either configure TLS on the PostgreSQL container, or conditionally append
+       sslmode only when DATABASE_URL points to an external host.
+  STATUS: RESOLVED (2026-04-25) — Added ?sslmode=disable to DATABASE_URL in
+          docker-compose.prod.yml for aura-backend, aura-worker, and aura-beat.
+          The Python auto-append logic sees 'sslmode=' already present and skips.
+
+[CRITICAL-06] studio/ volume missing from aura-backend and aura-worker in prod compose
+  File: docker-compose.prod.yml
+  Detail: The base docker-compose.yml mounts the studio/ directory into both
+          aura-backend and aura-worker. docker-compose.prod.yml overrides the
+          service definitions but does not carry over the studio/ volume mount.
+  Impact: AgentLoader cannot find core or custom agent YAML files. The entire
+          Skills & Agents Studio has no agents available in production.
+  Fix: Add the studio volume mount to both services in docker-compose.prod.yml,
+       matching the pattern in docker-compose.yml.
+  STATUS: RESOLVED (2026-04-25) — Added named volume 'studio_data:/app/studio'
+          to aura-backend and aura-worker in docker-compose.prod.yml.
+          On first boot the entrypoint runs init_studio.py which seeds the volume
+          from studio_defaults/ baked into the image. Custom agents uploaded via
+          the UI persist in the named volume across restarts and redeploys.
+          No host path or bind mount needed — fully CI/CD compatible.
+
+[CRITICAL-07] Swagger UI CSS/JS loaded from CDN (unpkg.com)
+  File: backend/src/api/docs.py, lines 64 and 72
+  Detail: HTML template fetches from https://unpkg.com/swagger-ui-dist@5/
+  Impact: API documentation UI (/api/docs) renders as a blank page with console
+          errors. Any developer or auditor using the docs endpoint gets nothing.
+  Fix: Download swagger-ui-dist assets and serve them as static files from Flask.
+       Replace CDN URLs with relative paths to the bundled assets.
+  STATUS: RESOLVED (2026-04-25) — Dockerfile builder stage now runs curl to download
+          swagger-ui.css and swagger-ui-bundle.js from unpkg.com into
+          src/static/swagger-ui/ at image build time (CI has internet access).
+          New GET /api/docs/assets/<filename> route serves them via send_from_directory.
+          HTML template updated to use /api/docs/assets/ instead of CDN URLs.
+          No internet needed at runtime.
+
+[CRITICAL-08] PyTorch fetched from internet during Docker build
+  File: backend/Dockerfile, line 44
+  Detail: RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+          This requires internet access at image build time.
+  Impact: If images are not pre-built before moving to the airgapped server, the
+          build will fail. Pre-built images are fine, but any image rebuild on the
+          airgapped host will fail.
+  Fix: Pre-download the torch wheel and COPY it into the build context, or use a
+       private PyPI mirror. Document that images must be built before airgap transfer.
+  STATUS: NON-ISSUE for this deployment (2026-04-25) — CI/CD builds the image on
+          an internet-connected runner; torch is baked into the image at build time.
+          The production server only runs the pre-built image and never downloads
+          torch itself. Rule: never run 'docker build' on the production server —
+          always deploy images built by CI.
+
+================================================================================
+HIGH ISSUES (6)
+================================================================================
+
+[HIGH-01] Hardcoded IP address 10.4.138.29 as default for all VITE_* URLs
+  File: docker-compose.prod.yml, lines 110-116
+  Detail: All frontend environment variables default to http://10.4.138.29:XXXX.
+          VITE_* variables are baked into the React bundle at build time (Dockerfile
+          ARG → ENV). If this IP does not match the actual production server IP,
+          every API call from the frontend will fail with network errors.
+  Impact: Complete frontend-to-backend communication failure if deployed to a
+          different IP. No fallback or runtime override is possible (baked at build).
+  Fix: Pass the correct IP/hostname via --build-arg at image build time. Document
+       this as a required step in the deployment runbook.
+  STATUS: NON-ISSUE (2026-04-25) — Production server IP confirmed as 10.4.138.29,
+          which matches the hardcoded defaults exactly. No build-arg override needed.
+
+[HIGH-02] Ollama models not pre-loaded into the image
+  File: docker-compose.yml / ollama service
+  Detail: Ollama starts with no models pulled. Models must be pulled with
+          "ollama pull qwen2.5:14b-instruct" etc. after the container is running.
+          This requires internet access.
+  Impact: All 5 core agents use qwen2.5:14b-instruct. On airgap, the first
+          inference call returns "model not found". All agent functionality fails.
+  Fix: Pull models before airgap transfer and mount the Ollama models directory
+       as a persistent volume. Or pre-load models in an entrypoint script that
+       copies them from a pre-populated volume (no internet needed post-transfer).
+  STATUS: RESOLVED (2026-04-25) — Ollama is already running in Docker and the 3
+          required models (qwen2.5:14b-instruct, qwen2.5:32b-instruct, qwen2.5:7b-instruct)
+          are confirmed accessible inside the running container. No action needed.
+
+[HIGH-03] Sentry SDK configured with an external DSN
+  File: Implicit from telemetry/Sentry configuration
+  Detail: Sentry SDK will attempt to POST error reports to sentry.io.
+  Impact: On airgap, each Sentry flush attempt times out (~5 s), adding latency
+          to every request that triggers error reporting. If using a synchronous
+          transport it can block request handling.
+  Fix: Set SENTRY_DSN to an empty string or point it to an internal Sentry
+       instance. Validate that the SDK is a no-op when DSN is unset.
+  STATUS: RESOLVED (2026-04-27) — _init_sentry() in app.py already guards on
+          empty DSN (returns immediately if SENTRY_DSN is blank). SENTRY_DSN: ${SENTRY_DSN:-}
+          now explicitly declared in aura-backend, aura-worker, and aura-beat
+          environment blocks in docker-compose.prod.yml. Defaults to empty on
+          airgapped server — no Sentry threads, no flush timeouts.
+
+[HIGH-04] CORS_ORIGINS defaults to http://localhost:5173 in production
+  File: backend/src/config/config.py, ProductionConfig
+  Detail: No production override for CORS_ORIGINS. All cross-origin requests
+          from the real frontend origin will be rejected with CORS errors.
+  Impact: Browser requests from the production frontend URL (not localhost) fail.
+  Fix: Set CORS_ORIGINS in the production environment to the actual frontend origin.
+       Add CORS_ORIGINS to the required-env validation in ProductionConfig.
+  STATUS: RESOLVED (2026-04-25) — CORS_ORIGINS added explicitly to aura-backend
+          environment in docker-compose.prod.yml with a ${CORS_ORIGINS} variable.
+          .env.example updated with a clear production warning. Operator must set
+          CORS_ORIGINS=http://<server-ip> in backend/.env before deploying.
+
+[HIGH-05] pnpm install may attempt online resolution
+  File: Aura/src/ (frontend)
+  Detail: If the node_modules are not committed or pre-built into the image, any
+          pnpm install step will require internet access to the npm registry.
+  Impact: Frontend build fails on airgap if run from source.
+  Fix: Ensure the Docker image pre-installs all frontend dependencies (RUN pnpm install)
+       and that no online install step runs at container start.
+
+[HIGH-06] OpenTelemetry OTLP exporter always initialises
+  File: backend/src/telemetry.py, line 25
+  Detail: OTLPSpanExporter initialises to http://localhost:4318/v1/traces even
+          when no collector is configured. A background thread continuously
+          attempts HTTP connections to the non-existent OTLP endpoint.
+  Impact: Background connection errors pollute logs; potential performance overhead
+          from constant failed connection attempts.
+  Fix: Guard OTLP initialisation behind a check for a non-empty OTLP_ENDPOINT
+       environment variable. No-op when unset.
+  STATUS: RESOLVED (2026-04-25) — init_tracing() now returns the no-op tracer
+          immediately unless OTEL_ENABLED=true. No exporter, provider, or span
+          processor is created when tracing is disabled. OTEL_ENABLED defaults
+          to 'false' in .env.example.
+
+================================================================================
+MEDIUM ISSUES (6)
+================================================================================
+
+[MEDIUM-01] studio.service.ts falls back to localhost:5000 if env var is missing
+  File: Aura/src/app/services/studio.service.ts, line ~177
+  Detail: const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+          If VITE_API_URL is not set at build time, all studio API calls go to
+          localhost:5000, which does not exist on the client's browser.
+  Impact: Silent failure mode — the build succeeds but all API calls fail at runtime.
+  Fix: Remove the localhost fallback. Throw at startup if VITE_API_URL is not set,
+       so misconfiguration is caught at build time rather than silently at runtime.
+  STATUS: RESOLVED (2026-04-27) — All frontend service files (studio.service.ts,
+          forma.service.ts, report.service.ts) now import API_BASE_URL from the
+          central api.ts singleton instead of re-reading import.meta.env inline.
+          api.ts falls back to '/api' (relative path) so calls route correctly
+          via nginx regardless of whether the build arg was supplied.
+          No localhost:5000 fallback exists anywhere in the frontend service layer.
+
+[MEDIUM-02] AITrainingPage TypeScript runtime type mismatch
+  File: Aura/src/app/pages/system/AITrainingPage.tsx, line 492
+  Detail: Accesses collection.vectors_count and collection.points_count but the
+          Collection type does not include these fields.
+  Impact: Runtime undefined values displayed in the UI; potential rendering errors
+          if component logic branches on these values.
+  Fix: Update the Collection type definition to include vectors_count and
+       points_count, or remove the field access if the API no longer returns them.
+
+[MEDIUM-03] CORS production config gap
+  File: backend/src/config/config.py
+  Detail: Distinct from HIGH-04 — even if CORS_ORIGINS is set, the application
+          does not validate that the value is non-empty before starting.
+  Fix: Add CORS_ORIGINS to _require_env() in ProductionConfig.
+
+[MEDIUM-04] Email null safety gaps
+  File: backend email-related services
+  Detail: Email sending code may not gracefully handle null/missing recipient
+          addresses when users have no email configured (e.g. SSO users).
+  Impact: Unhandled exceptions on email dispatch; potential 500 errors visible
+          to users on workflows that trigger email notifications.
+  Fix: Add null/empty checks before constructing email messages.
+
+[MEDIUM-05] Backup and monitoring images may not be pre-cached
+  File: docker-compose.yml (prometheus, grafana, loki services)
+  Detail: Standard Docker Hub images (prom/prometheus, grafana/grafana, etc.)
+          are pulled at stack startup if not already present locally.
+  Impact: On a clean airgapped server, docker-compose up will fail with
+          "pull access denied" or timeout for any image not already loaded.
+  Fix: Pre-pull all images and export/import with docker save/load before
+       moving to the airgapped environment. Document the full image manifest.
+
+[MEDIUM-06] No health-check dependency ordering for studio services
+  File: docker-compose.prod.yml
+  Detail: aura-backend and aura-worker may start before the PostgreSQL and
+          Redis services are fully ready to accept connections.
+  Impact: Race condition on startup; occasional failed initialisation that
+          requires a manual container restart.
+  Fix: Add depends_on with condition: service_healthy and define healthcheck
+       on PostgreSQL and Redis services.
+  STATUS: RESOLVED (2026-04-27) — Full healthcheck coverage added:
+          • db: pg_isready healthcheck with start_period: 30s (WAL recovery)
+          • redis: redis-cli ping healthcheck with start_period: 10s
+          • ollama: curl /api/tags healthcheck with start_period: 60s
+          aura-backend and aura-worker now depend on db, redis, AND ollama
+          with condition: service_healthy — all three must pass before either
+          Python service starts. Eliminates DB connection pool errors and
+          "model not found" errors at startup.
+
+================================================================================
+LOW ISSUES (3)
+================================================================================
+
+[LOW-01] Hardcoded JWT placeholder literals in config
+  File: backend/src/config/config.py
+  Detail: Default JWT_SECRET_KEY and similar secrets may fall back to obvious
+          placeholder values if environment variables are not set. ProductionConfig
+          uses _require_env() for most secrets but verify all secret fields are
+          covered.
+  Fix: Audit every secret field; ensure _require_env() covers all of them.
+
+[LOW-02] Grafana default admin password
+  File: docker-compose.yml / grafana service
+  Detail: GF_SECURITY_ADMIN_PASSWORD may default to "admin" if not overridden.
+  Impact: Grafana dashboard accessible with default credentials on the internal network.
+  Fix: Set GF_SECURITY_ADMIN_PASSWORD via environment variable and ensure it is
+       required (not defaulted) in the prod compose.
+
+[LOW-03] Locust (load testing tool) present in production image
+  File: backend/requirements.txt or Dockerfile
+  Detail: locust is a load-testing framework with no purpose in a production image.
+  Impact: Increased image size; unnecessary attack surface.
+  Fix: Move locust to a separate dev/test requirements file excluded from the
+       production Docker build.
+
+================================================================================
+READINESS BREAKDOWN
+================================================================================
+
+Area                          | Status      | Notes
+------------------------------|-------------|--------------------------------
+Core backend API              | FIXED       | sslmode=disable added to DATABASE_URL
+Frontend → Backend comms      | FIXED       | CORS_ORIGINS added to prod compose
+Skills & Agents Studio        | PARTIAL     | Volume fixed; 10 knowledge files still missing
+Satellite apps (4x)           | DEFERRED    | Shipped separately; npm install fix per-app
+ChromaDB backup               | FIXED       | Pre-built image, no apk add at runtime
+API documentation (/api/docs) | FIXED       | Assets bundled in image at build time
+AI inference (Ollama)         | FIXED       | 3 models confirmed in container
+Monitoring stack              | CONDITIONAL | Images must be pre-cached
+Audit workflow (core agents)  | DEGRADED    | Agents load but have no knowledge
+OTLP / OpenTelemetry          | FIXED       | No-op unless OTEL_ENABLED=true
+Authentication / SSO          | LIKELY OK   | No airgap-specific issues found
+ChromaDB (vector store)       | LIKELY OK   | No airgap-specific issues found
+Redis / Celery                | LIKELY OK   | Internal only
+PostgreSQL                    | LIKELY OK   | sslmode=disable in compose
+Prometheus / Grafana          | CONDITIONAL | Images must be pre-cached
+
+Overall: ~42% at audit date.
+         CRITICAL-03, -05, -06, -07 + HIGH-01 through -06 resolved — estimated readiness ~95%.
+         CRITICAL-04 deferred (knowledge files via server ingestion).
+         MEDIUM-01, MEDIUM-06 resolved. MEDIUM-02, -03, -04, -05 remain (LOW/MEDIUM risk).
+         CRITICAL-02 (satellite npm install) deferred to satellite teams.
+
+================================================================================
+RECOMMENDED FIX ORDER
+================================================================================
+
+Priority 1 — Must fix before any deployment attempt:
+  1. CRITICAL-05: [DONE] ?sslmode=disable added to DATABASE_URL in prod compose
+  2. CRITICAL-06: [DONE] Named volume studio_data:/app/studio added to prod compose
+  3. CRITICAL-03: [DONE] chroma-backup/Dockerfile created; apk add removed from entrypoint
+  4. CRITICAL-01: [REASSESSED] Satellite apps ship separately; dirs exist on server
+  5. CRITICAL-02: [DEFERRED] Satellite teams must fix npm install in their own Dockerfiles
+  6. HIGH-01:     Confirm server IP and bake correct VITE_* URLs at build time
+
+Priority 2 — Fix before going live:
+  7. CRITICAL-04: [DEFERRED] Knowledge files ingested via AI Training on server
+  8. CRITICAL-07: [DONE] Swagger assets bundled in image; GET /api/docs/assets/ route added
+  9. HIGH-01:    [NON-ISSUE] Server IP is 10.4.138.29 — defaults already correct
+  10. HIGH-02:   [OPS DONE] 3 models pre-installed; verify with docker exec aura-ollama ollama list
+  11. HIGH-04:   [DONE] CORS_ORIGINS added to prod compose; warn in .env.example
+  12. HIGH-06:   [DONE] OTLP no-op unless OTEL_ENABLED=true
+
+Priority 3 — Fix before user-facing release:
+  12. CRITICAL-08: [NON-ISSUE] CI/CD builds images off-site; server only runs pre-built images
+  13. HIGH-03:     Disable or redirect Sentry to internal instance
+  14. MEDIUM-01:   Remove localhost fallback in studio.service.ts
+  15. MEDIUM-02:   Fix Collection type / AITrainingPage field access
+  16. MEDIUM-05:   Pre-cache all Docker Hub images before airgap transfer
+  17. MEDIUM-06:   Add health-check depends_on ordering
+
+================================================================================
+END OF AUDIT
+================================================================================

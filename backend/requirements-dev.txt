@@ -1,0 +1,6 @@
+# Development-only dependencies — NOT installed in production Docker image
+faker>=26.0.0
+pytest>=8.0.0
+pytest-flask>=1.3.0
+pytest-timeout>=2.3.0
+fakeredis>=2.23.0

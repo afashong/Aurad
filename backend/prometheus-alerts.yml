@@ -1,0 +1,156 @@
+groups:
+  - name: aura_api_alerts
+    interval: 30s
+    rules:
+      # API Availability - Warning
+      - alert: APIErrorRateWarning
+        expr: |
+          sum(rate(aura_http_requests_total{status=~"5.."}[5m])) 
+          / sum(rate(aura_http_requests_total[5m])) > 0.005
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API error rate above 0.5%"
+          description: "API error rate is {{ $value | humanizePercentage }} (SLO: 0.1%)"
+
+      # API Availability - Critical
+      - alert: APIErrorRateCritical
+        expr: |
+          sum(rate(aura_http_requests_total{status=~"5.."}[5m])) 
+          / sum(rate(aura_http_requests_total[5m])) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API error rate above 1%"
+          description: "API error rate is {{ $value | humanizePercentage }} - SLO breached!"
+
+      # Latency p95 Warning
+      - alert: APILatencyP95Warning
+        expr: |
+          histogram_quantile(0.95, rate(aura_request_duration_seconds_bucket[5m])) > 0.4
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API p95 latency above 400ms"
+          description: "p95 latency is {{ $value }}s (SLO: 0.5s)"
+
+      # Latency p95 Critical
+      - alert: APILatencyP95Critical
+        expr: |
+          histogram_quantile(0.95, rate(aura_request_duration_seconds_bucket[5m])) > 0.8
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API p95 latency above 800ms"
+          description: "p95 latency is {{ $value }}s - performance degraded!"
+
+  - name: aura_component_alerts
+    interval: 30s
+    rules:
+      # Database Down
+      - alert: DatabaseDown
+        expr: aura_database_connected == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL not reachable"
+          description: "Database has been down for 1 minute"
+
+      # Redis Down
+      - alert: RedisDown
+        expr: aura_redis_connected == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis not reachable"
+          description: "Redis has been down for 1 minute"
+
+      # Ollama Circuit Breaker Open
+      - alert: OllamaCircuitBreakerOpen
+        expr: aura_ollama_circuit_breaker_state == 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ollama circuit breaker is open"
+          description: "LLM service is failing - requests being rejected"
+
+      # Celery Queue Backlog Warning
+      - alert: CeleryQueueBacklogWarning
+        expr: aura_celery_queue_length{queue="default"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Celery queue backlog growing"
+          description: "Queue 'default' has {{ $value }} pending tasks"
+
+      # Celery Queue Backlog Critical
+      - alert: CeleryQueueBacklogCritical
+        expr: aura_celery_queue_length{queue="default"} > 100
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Celery queue backlog critical"
+          description: "Queue 'default' has {{ $value }} pending tasks - investigate!"
+
+  - name: aura_auth_alerts
+    interval: 60s
+    rules:
+      # High Login Failure Rate
+      - alert: LoginFailureRateHigh
+        expr: |
+          sum(rate(aura_login_failures_total[5m])) 
+          / sum(rate(aura_login_attempts_total[5m])) > 0.3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Login failure rate above 30%"
+          description: "May indicate brute force attack"
+
+  - name: aura_error_budget
+    interval: 300s  # 5 minutes
+    rules:
+      # Error Budget at 70%
+      - alert: ErrorBudget70Percent
+        expr: |
+          (1 - (sum(rate(aura_http_requests_total{status=~"5.."}[30d])) 
+          / sum(rate(aura_http_requests_total[30d])))) < 0.299
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Error budget at 70%"
+          description: "30-day error budget below 70% - review incident trend"
+
+      # Error Budget at 90%
+      - alert: ErrorBudget90Percent
+        expr: |
+          (1 - (sum(rate(aura_http_requests_total{status=~"5.."}[30d])) 
+          / sum(rate(aura_http_requests_total[30d])))) < 0.099
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error budget at 90%"
+          description: "CRITICAL: 30-day error budget nearly exhausted!"
+
+      # Error Budget Exhausted
+      - alert: ErrorBudgetExhausted
+        expr: |
+          (1 - (sum(rate(aura_http_requests_total{status=~"5.."}[30d])) 
+          / sum(rate(aura_http_requests_total[30d])))) < 0.0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error budget exhausted"
+          description: "SLO breached - freeze non-critical changes!"

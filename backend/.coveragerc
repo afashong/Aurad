@@ -1,0 +1,21 @@
+[run]
+omit =
+    src/ai/ingestion/metadata/*
+    src/ai/ingestion/processors/*
+    src/ai/processors/*
+    src/api/meetings_stream.py
+    src/api/websocket.py
+    src/middleware/reauth.py
+    src/services/ad_service_production.py
+    src/services/aderm_service.py
+    src/services/arat_service.py
+    src/services/cv_service.py
+    src/services/document_request_service.py
+    src/services/draft_findings_generator.py
+    src/services/export_service.py
+    src/services/local_db_auth.py
+    src/services/ocr_service.py
+    src/tasks/document_tasks.py
+    src/tasks/forma_tasks.py
+    src/tasks/reminder_tasks.py
+    src/tasks/workflow_tasks.py

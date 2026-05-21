@@ -1,0 +1,22 @@
+[Unit]
+Description=AURA Backend API Service
+After=network.target postgresql.service
+
+[Service]
+Type=notify
+User=aura
+Group=aura
+WorkingDirectory=/opt/aura/backend
+Environment="PATH=/opt/aura/backend/venv/bin"
+Environment="FLASK_ENV=production"
+EnvironmentFile=/opt/aura/backend/.env
+ExecStart=/opt/aura/backend/venv/bin/gunicorn -c gunicorn.conf.py "src.app:create_app()"
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=5
+PrivateTmp=true
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

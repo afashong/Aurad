@@ -1,0 +1,312 @@
+# ─── AURA — EPI V1 Stack ─────────────────────────────────────────────────────
+# Services: PostgreSQL · Redis · Ollama (LLM) · Flask API · Celery Worker
+# Target: RHEL 9 / Docker or Podman
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: aura-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aura_db
+      POSTGRES_USER: aura_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-aura_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aura_user -d aura_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: aura-redis
+    restart: unless-stopped
+    # --appendonly yes: Append-Only File (AOF) persistence. Every write command
+    # is fsync'd to /data/appendonly.aof so Celery task results, rate-limit
+    # counters, and cached compliance scores survive a container restart.
+    # --save 60 1: additionally write an RDB snapshot every 60 s if ≥1 key changed
+    # (belt-and-suspenders — RDB for fast restarts, AOF for durability).
+    command: redis-server --appendonly yes --save 60 1 --loglevel warning
+    volumes:
+      - redis_data:/data
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Ollama (Qwen LLM Engine) ─────────────────────────────────────────────────
+  # SECURITY: Ollama has no authentication. The port is intentionally NOT
+  # exposed to the host — Ollama is only reachable from within the aura-net
+  # compose network (by aura-backend and aura-worker). Never publish 11434
+  # externally; doing so would allow any network client to pull, run, or delete
+  # models without restriction.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: aura-ollama
+    restart: unless-stopped
+    # No ports: block — Ollama is internal-only (aura-net).
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+    networks:
+      - aura-net
+
+  # ── Flask API ─────────────────────────────────────────────────────────────────
+  # TLS NOTE: Port 5000 is exposed unencrypted. In production this service must
+  # sit behind a TLS-terminating reverse proxy or load balancer (Nginx, Traefik,
+  # AWS ALB, F5). Do NOT expose port 5000 directly on a public network interface.
+  # The proxy must forward X-Forwarded-For and set Forwarded headers so that
+  # Flask's rate limiter and access logs record the real client IP.
+  aura-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aura-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    env_file:
+      - ./backend/.env
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://aura_user:${DB_PASSWORD:-aura_password}@db:5432/aura_db
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_API_URL: http://ollama:11434
+      USE_MOCK_AUTH: "False"
+      CHROMA_PERSIST_DIR: /app/chroma_db
+    volumes:
+      - chroma_data:/app/chroma_db
+      - /usr/app/aura/studio:/app/studio  # Skills & Agents Studio — hot-loaded at runtime
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Frontend (React + nginx) ───────────────────────────────────────────────────
+  aura-frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: aura-frontend:latest
+    container_name: aura-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      aura-backend:
+        condition: service_healthy
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Celery Worker ─────────────────────────────────────────────────────────────
+  # Same image as aura-backend — different CMD.
+  # Handles all async AI workflow tasks so the API thread is never blocked.
+  aura-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aura-worker
+    restart: unless-stopped
+    command: >
+      celery -A src.app:celery_app worker
+      --loglevel=info
+      --concurrency=4
+      --pool=prefork
+      -Q celery,heavy
+    env_file:
+      - ./backend/.env
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://aura_user:${DB_PASSWORD:-aura_password}@db:5432/aura_db
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_API_URL: http://ollama:11434
+      USE_MOCK_AUTH: "False"
+    volumes:
+      - /usr/app/aura/studio:/app/studio  # Skills & Agents Studio — shared with backend
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - aura-net
+    healthcheck:
+      # celery inspect ping broadcasts to all workers and exits 0 only when at
+      # least one worker responds. Timeout 10s keeps the check fast; 3 retries
+      # before marking unhealthy gives workers ~2 min to boot on cold start.
+      test: ["CMD", "celery", "-A", "src.app:celery_app", "inspect", "ping",
+             "--timeout", "10", "--destination", "celery@aura-worker"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+
+  # ── Celery Beat Scheduler ─────────────────────────────────────────────────────
+  # Runs the periodic task scheduler. Must be exactly one instance — running
+  # multiple beat processes against the same broker causes duplicate task fires.
+  # Workers (aura-worker) execute the enqueued tasks; beat only schedules them.
+  aura-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aura-beat
+    restart: unless-stopped
+    command: >
+      celery -A src.app:celery_app beat
+      --loglevel=info
+      --scheduler celery.beat:PersistentScheduler
+      --pidfile=/tmp/celerybeat.pid
+    env_file:
+      - ./backend/.env
+    environment:
+      FLASK_ENV: production
+      DATABASE_URL: postgresql://aura_user:${DB_PASSWORD:-aura_password}@db:5432/aura_db
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_API_URL: http://ollama:11434
+      USE_MOCK_AUTH: "False"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/celerybeat.pid"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # ── PostgreSQL Backup ─────────────────────────────────────────────────────────
+  # Runs pg_dump on a daily cron schedule and retains 30 days of backups.
+  # Backups land in the backup_data volume (bind-mount it to a network share or
+  # use BACKUP_S3_* env vars below to ship to an S3-compatible store).
+  #
+  # Recovery procedure:
+  #   1. Identify the dump to restore: ls /backups/daily/
+  #   2. gunzip < /backups/daily/aura_db-YYYY-MM-DD.sql.gz | \
+  #        psql postgresql://aura_user:<password>@db:5432/aura_db
+  #   3. Verify row counts: SELECT relname, n_live_tup FROM pg_stat_user_tables;
+  #
+  # RTO: ~15–30 min (depends on dump size and network speed).
+  # RPO: up to 24 h (one daily backup). Reduce SCHEDULE for a tighter RPO.
+  #
+  # S3 shipping (optional) — uncomment and set in .env:
+  #   BACKUP_S3_ENDPOINT, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY,
+  #   BACKUP_S3_BUCKET, BACKUP_S3_PREFIX
+  pg_backup:
+    image: prodrigestivill/postgres-backup-local:16
+    container_name: aura-pg-backup
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: aura_db
+      POSTGRES_USER: aura_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-aura_password}
+      # Daily at 02:00 UTC — after the nightly Celery jobs, before business hours.
+      SCHEDULE: "0 2 * * *"
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 6
+      HEALTHCHECK_PORT: 8080
+    volumes:
+      - backup_data:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - aura-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  # ── ChromaDB vector-store backup ────────────────────────────────────────────
+  # ChromaDB stores its data as SQLite + Parquet files under chroma_data.
+  # There is no dump utility — the correct backup strategy is a filesystem
+  # snapshot of the entire directory while the backend is idle (or at low load).
+  #
+  # Schedule: nightly at 03:00 UTC (after pg_backup at 02:00).
+  # Retention:
+  #   daily/  — 30 snapshots  (CHROMA_BACKUP_KEEP_DAYS)
+  #   weekly/ — 4 snapshots   (taken on Sundays)
+  #
+  # Recovery:
+  #   1. Stop the backend: docker compose stop backend
+  #   2. Identify the snapshot: ls -lh /var/lib/docker/volumes/aura_backup_data/_data/chroma/daily/
+  #   3. Restore: docker run --rm \
+  #        -v aura_chroma_data:/dest \
+  #        -v aura_backup_data:/src \
+  #        alpine sh -c "rm -rf /dest/* && tar -xzf /src/chroma/daily/<snapshot>.tar.gz -C /dest"
+  #   4. Restart: docker compose start backend
+  #
+  # RTO: ~5 min.  RPO: up to 24 h. Full re-ingest is required if all backups
+  # are lost — recovery time is proportional to document corpus size.
+  #
+  # Note: the backup container mounts chroma_data READ-ONLY to avoid
+  # corruption from a concurrent write during the tar snapshot.
+  chroma_backup:
+    build:
+      context: ./chroma-backup
+      dockerfile: Dockerfile
+    image: aura-chroma-backup:latest
+    container_name: aura-chroma-backup
+    restart: unless-stopped
+    environment:
+      CHROMA_BACKUP_KEEP_DAYS: ${CHROMA_BACKUP_KEEP_DAYS:-30}
+    volumes:
+      - chroma_data:/chroma:ro
+      - backup_data:/backups
+    entrypoint: >
+      sh -c "
+        mkdir -p /backups/chroma/daily /backups/chroma/weekly &&
+        echo '0 3 * * * SNAPSHOT=\$$(date +\\%Y\\%m\\%d_\\%H\\%M\\%S) &&
+          tar -czf /backups/chroma/daily/chroma_\$$SNAPSHOT.tar.gz -C /chroma . &&
+          find /backups/chroma/daily -name \"*.tar.gz\" -mtime +\$${CHROMA_BACKUP_KEEP_DAYS} -delete &&
+          [ \$$(date +\\%u) -eq 7 ] &&
+            cp /backups/chroma/daily/chroma_\$$SNAPSHOT.tar.gz /backups/chroma/weekly/ &&
+            find /backups/chroma/weekly -name \"*.tar.gz\" -mtime +28 -delete || true
+        ' > /etc/crontabs/root &&
+        crond -f -d 8
+      "
+    networks:
+      - aura-net
+
+
+volumes:
+  postgres_data:
+  redis_data:
+  ollama_models:
+  backup_data:
+  chroma_data:
+
+networks:
+  aura-net:
+    driver: bridge

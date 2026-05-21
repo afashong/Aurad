@@ -1,0 +1,54 @@
+# AURA Production Compose Override
+# Usage: docker-compose -f docker-compose.prod.yml -f docker-compose.tuning.yml up
+# Available profiles: small, medium, large
+
+version: '3.8'
+
+services:
+  ollama:
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+    environment:
+      OLLAMA_NUM_PARALLEL: "4"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+
+  aura-backend:
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+    environment:
+      GUNICORN_WORKERS: "4"
+      GUNICORN_THREADS: "8"
+      GUNICORN_TIMEOUT: "300"
+
+  aura-worker:
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+    command: >
+      celery -A src.app:celery_app worker
+      --loglevel=info
+      --concurrency=4
+      --pool=prefork
+      -Q celery,heavy
+
+  redis:
+    command: redis-server --appendonly yes --save 60 1 --loglevel warning --maxmemory 2gb --maxmemory-policy allkeys-lru
+
+  db:
+    environment:
+      POSTGRES_MAX_CONNECTIONS: "200"
+      POSTGRES_SHARED_BUFFERS: "4GB"
+      POSTGRES_EFFECTIVE_CACHE_SIZE: "12GB"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 8G
