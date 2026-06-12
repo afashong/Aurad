@@ -11,17 +11,11 @@ Covers:
   - GET /api/users/permissions — role permissions
 """
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models.user import User
 from src.models.audit_access_log import AuditAccessLog
 from src.models.role_permission import RolePermission
 from src.constants import UserRole
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 class TestGetTeam:

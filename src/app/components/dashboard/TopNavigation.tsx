@@ -142,6 +142,7 @@ export function TopNavigation({ userData, user, activeNav, setActiveNav }: TopNa
       { id: 'heatmap', label: 'Heatmap', roles: [UserRole.AUDITOR, UserRole.AUDIT_HEAD, UserRole.SUPER_ADMIN] },
       { id: 'search', label: 'Search', roles: [UserRole.AUDITOR, UserRole.AUDIT_HEAD, UserRole.SUPER_ADMIN] },
       { id: 'comparison', label: 'Compare', roles: [UserRole.AUDIT_HEAD, UserRole.SUPER_ADMIN] },
+      { id: 'docs-faq', label: 'Docs', roles: [UserRole.AUDITOR, UserRole.AUDIT_HEAD, UserRole.SUPER_ADMIN] },
       { id: 'system', label: 'System', roles: [UserRole.SUPER_ADMIN] },
       { id: 'ai-training', label: 'AI Training', roles: [UserRole.SUPER_ADMIN] },
     ];

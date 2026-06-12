@@ -68,6 +68,13 @@ export interface ApprovalCheckResponse {
   approvalsReceived: number;
 }
 
+export interface MeetingTranscriptionResponse {
+  success: boolean;
+  transcription?: string;
+  duration?: number;
+  error?: string;
+}
+
 class MeetingService {
   /**
    * List meetings for an audit
@@ -112,6 +119,21 @@ class MeetingService {
    */
   async getMeetingTypes(): Promise<ApiResponse<{ meeting_types: MeetingType[] }>> {
     return await api.get<{ meeting_types: MeetingType[] }>('/meetings/types');
+  }
+
+  /**
+   * Upload meeting audio for transcription.
+   */
+  async transcribeMeetingAudio(
+    meetingId: string,
+    file: File
+  ): Promise<ApiResponse<MeetingTranscriptionResponse>> {
+    const formData = new FormData();
+    formData.append('audio', file);
+    return await api.uploadFormData<MeetingTranscriptionResponse>(
+      `/meetings/${meetingId}/transcribe`,
+      formData
+    );
   }
 
   /**

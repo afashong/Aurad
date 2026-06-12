@@ -10,16 +10,10 @@ Covers:
   - POST /api/templates/<id>/generate — generate report from template
 """
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models.report_template import ReportTemplate
 from src.models.user import User
 from src.constants import UserRole
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 class TestListTemplates:

@@ -19,14 +19,8 @@ import hmac
 import json
 import time
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models import Audit
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ from ..models import User, Audit, AuditPlan, AuditorCapacity, db
 from ..constants import AuditStatus
 from .http_client import arat_http as _http
 from .circuit_breaker import OllamaCircuitBreaker
+from .integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ class ARatService:
                 f"{arat_url}/api/onboarding/sync",
                 json=arat_payload,
                 timeout=10,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
 
             if response.status_code == 200:
@@ -196,7 +197,7 @@ class ARatService:
                 f"{arat_url}/api/audits/sync",
                 json=arat_payload,
                 timeout=15,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
 
             if response.status_code == 200:

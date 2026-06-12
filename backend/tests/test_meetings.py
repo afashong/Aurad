@@ -13,15 +13,9 @@ Covers:
 import uuid
 from datetime import datetime
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models import Meeting, Approval, Audit
 from src.constants import MeetingType
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 @pytest.fixture

@@ -38,7 +38,7 @@ _LOCK_TTL_SECONDS = 23 * 3600
 
 
 def _get_redis(app) -> redis.Redis:
-    url = app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+    url = app.config.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
     return redis.Redis.from_url(url, decode_responses=True)
 
 

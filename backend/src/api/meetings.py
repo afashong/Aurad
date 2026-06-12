@@ -48,6 +48,15 @@ def _is_meeting_approver(user) -> bool:
     return user.role in _MEETING_APPROVER_ROLES
 
 
+def _can_modify_meeting(user, meeting) -> bool:
+    if meeting.status == 'approved':
+        return False
+    return (
+        user.role in _MEETING_APPROVER_ROLES
+        or meeting.created_by == user.id
+    )
+
+
 @meetings_bp.route('', methods=['GET'])
 @require_auth
 def list_meetings():
@@ -132,6 +141,10 @@ def update_meeting(meeting_id):
         return jsonify({'error': 'Meeting not found'}), 404
     if not can_access_audit(g.current_user, meeting.audit):
         return audit_access_denied()
+    if meeting.status == 'approved':
+        return jsonify({'error': 'Approved meeting minutes cannot be modified'}), 403
+    if not _can_modify_meeting(g.current_user, meeting):
+        return jsonify({'error': 'Only meeting creators, audit heads, or super admins can modify meeting minutes'}), 403
 
     data = request.get_json(silent=True) or {}
     
@@ -161,6 +174,10 @@ def delete_meeting(meeting_id):
         return jsonify({'error': 'Meeting not found'}), 404
     if not can_access_audit(g.current_user, meeting.audit):
         return audit_access_denied()
+    if meeting.status == 'approved':
+        return jsonify({'error': 'Approved meeting minutes cannot be deleted'}), 403
+    if not _can_modify_meeting(g.current_user, meeting):
+        return jsonify({'error': 'Only meeting creators, audit heads, or super admins can delete meeting minutes'}), 403
 
     meeting.deleted_at = datetime.utcnow()
     db.session.commit()
@@ -618,6 +635,10 @@ def reject_meeting(meeting_id):
         return jsonify({'error': 'Meeting not found'}), 404
     if not can_access_audit(g.current_user, meeting.audit):
         return audit_access_denied()
+    if not _is_meeting_approver(g.current_user):
+        return jsonify({'error': 'Only audit heads or super admins can reject meeting minutes'}), 403
+    if meeting.created_by == g.current_user.id and g.current_user.role != UserRole.SUPER_ADMIN:
+        return jsonify({'error': 'Meeting creators cannot reject their own minutes'}), 403
 
     data = request.get_json(silent=True) or {}
     meeting.status = 'rejected'

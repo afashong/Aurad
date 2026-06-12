@@ -1,17 +1,18 @@
-﻿"""
+"""
 Unit tests for authentication endpoints.
 
 Covers:
-  - POST /api/auth/login â€” success, wrong password, unknown user, inactive user
+  - POST /api/auth/login — success, wrong password, unknown user, inactive user
   - POST /api/auth/logout
-  - GET  /api/auth/verify â€” valid token, expired/missing token
-  - GET  /api/auth/permissions â€” returns correct role-scoped permissions
+  - GET  /api/auth/verify — valid token, expired/missing token
+  - GET  /api/auth/permissions — returns correct role-scoped permissions
   - Middleware: require_auth rejects missing/invalid tokens
   - Middleware: require_role rejects insufficient role
 """
 import pytest
 import pyotp
-from .conftest import _login, _auth_header
+from http.cookies import SimpleCookie
+from .conftest import _get_token, _login, _auth_header
 
 
 class TestLogin:
@@ -29,6 +30,31 @@ class TestLogin:
         cookies = resp.headers.getlist('Set-Cookie')
         refresh_cookie = next(c for c in cookies if c.startswith('aura_refresh='))
         assert 'Path=/api;' in refresh_cookie
+
+    def test_login_sets_readable_csrf_cookie(self, client, admin_user):
+        resp = _login(client, admin_user.username, 'AdminP@ss123')
+        assert resp.status_code == 200
+        cookies = resp.headers.getlist('Set-Cookie')
+        csrf_cookie = next(c for c in cookies if c.startswith('aura_csrf='))
+        assert 'Path=/;' in csrf_cookie
+        assert 'SameSite=Strict' in csrf_cookie
+        assert 'HttpOnly' not in csrf_cookie
+
+    def test_cookie_authenticated_write_requires_csrf_header(self, client, admin_user):
+        login = _login(client, admin_user.username, 'AdminP@ss123')
+        assert login.status_code == 200
+
+        missing = client.post('/api/v1/auth/logout')
+        assert missing.status_code == 403
+        assert missing.get_json()['error'] == 'Missing or invalid CSRF token'
+
+        parsed = SimpleCookie()
+        for cookie in login.headers.getlist('Set-Cookie'):
+            parsed.load(cookie)
+        csrf_token = parsed['aura_csrf'].value
+
+        ok = client.post('/api/v1/auth/logout', headers={'X-CSRF-Token': csrf_token})
+        assert ok.status_code == 200
 
     def test_login_wrong_password(self, client, admin_user):
         resp = _login(client, admin_user.username, 'wrongpassword')
@@ -57,7 +83,7 @@ class TestTokenVerify:
         login = _login(client, admin_user.username, 'AdminP@ss123')
         token = login.get_json().get('token') or login.get_json().get('accessToken')
         if not token:
-            pytest.skip('No token in login response â€” cookie-only auth mode')
+            pytest.skip('No token in login response — cookie-only auth mode')
 
         resp = client.get('/api/v1/auth/verify', headers=_auth_header(token))
         assert resp.status_code == 200
@@ -74,13 +100,8 @@ class TestTokenVerify:
 
 
 class TestPermissionsEndpoint:
-    def _get_token(self, client, user, password):
-        resp = _login(client, user.username, password)
-        data = resp.get_json()
-        return data.get('token') or data.get('accessToken')
-
     def test_permissions_super_admin(self, client, admin_user):
-        token = self._get_token(client, admin_user, 'AdminP@ss123')
+        token = _get_token(client, admin_user, 'AdminP@ss123')
         if not token:
             pytest.skip('Cookie-only mode')
         resp = client.get('/api/v1/auth/permissions', headers=_auth_header(token))
@@ -91,7 +112,7 @@ class TestPermissionsEndpoint:
         assert 'manage' in perms.get('users', [])
 
     def test_permissions_auditor(self, client, auditor_user):
-        token = self._get_token(client, auditor_user, 'AuditorP@ss123')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         if not token:
             pytest.skip('Cookie-only mode')
         resp = client.get('/api/v1/auth/permissions', headers=_auth_header(token))
@@ -109,8 +130,7 @@ class TestPermissionsEndpoint:
 
 class TestRequireRole:
     def test_super_admin_endpoint_blocked_for_auditor(self, client, auditor_user):
-        token = _login(client, auditor_user.username,
-                       'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         if not token:
             pytest.skip('Cookie-only mode')
         # /api/v1/system/statistics requires super_admin role
@@ -118,8 +138,7 @@ class TestRequireRole:
         assert resp.status_code == 403
 
     def test_super_admin_endpoint_allowed_for_admin(self, client, admin_user):
-        token = _login(client, admin_user.username,
-                       'AdminP@ss123').get_json().get('token')
+        token = _get_token(client, admin_user, 'AdminP@ss123')
         if not token:
             pytest.skip('Cookie-only mode')
         resp = client.get('/api/v1/system/statistics', headers=_auth_header(token))
@@ -128,7 +147,7 @@ class TestRequireRole:
 
 class TestTwoFactorSetup:
     def test_setup_does_not_disable_existing_2fa_before_verification(self, client, db, auditor_user):
-        token = _login(client, auditor_user.username, 'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         old_secret = pyotp.random_base32()
         auditor_user.set_totp_secret(old_secret)
         auditor_user.totp_enabled = True
@@ -143,7 +162,7 @@ class TestTwoFactorSetup:
         assert auditor_user.get_totp_pending_secret()
 
     def test_verify_setup_promotes_pending_secret(self, client, db, auditor_user):
-        token = _login(client, auditor_user.username, 'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         setup = client.post('/api/v1/auth/2fa/setup', headers=_auth_header(token))
         pending_secret = setup.get_json()['secret']
         code = pyotp.TOTP(pending_secret).now()
@@ -161,7 +180,7 @@ class TestTwoFactorSetup:
         assert auditor_user.get_totp_pending_secret() is None
 
     def test_disable_2fa_requires_totp_code(self, client, db, auditor_user):
-        token = _login(client, auditor_user.username, 'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         secret = pyotp.random_base32()
         auditor_user.set_totp_secret(secret)
         auditor_user.totp_enabled = True
@@ -178,7 +197,7 @@ class TestTwoFactorSetup:
         assert auditor_user.totp_enabled is True
 
     def test_disable_2fa_returns_400_when_not_enabled(self, client, db, auditor_user):
-        token = _login(client, auditor_user.username, 'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         auditor_user.totp_enabled = False
         auditor_user.set_totp_secret(None)
         db.session.commit()
@@ -193,7 +212,7 @@ class TestTwoFactorSetup:
         assert 'not enabled' in resp.get_json()['error']
 
     def test_disable_2fa_accepts_password_and_totp_code(self, client, db, auditor_user):
-        token = _login(client, auditor_user.username, 'AuditorP@ss123').get_json().get('token')
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
         secret = pyotp.random_base32()
         auditor_user.set_totp_secret(secret)
         auditor_user.totp_enabled = True

@@ -22,6 +22,7 @@ from .metadata.extractors import MetadataExtractor
 
 from ..embeddings import EmbeddingService
 from ..retriever import ChromaRetriever
+from ..access_scope import normalise_chunk_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,7 @@ class IngestionPipeline:
             }
             final_metadata['source_file'] = str(file_path)
             final_metadata['file_type'] = file_extension
+            final_metadata = normalise_chunk_metadata(final_metadata, collection_name)
 
             # Store tables if any
             if processed_doc.tables:
@@ -172,7 +174,7 @@ class IngestionPipeline:
                 if 'metadata' in chunk:
                     chunk_metadata.update(chunk['metadata'])
 
-                metadatas.append(chunk_metadata)
+                metadatas.append(normalise_chunk_metadata(chunk_metadata, collection_name))
 
             # Add to collection
             collection = self.retriever.client.get_collection(collection_name)
@@ -233,6 +235,7 @@ class IngestionPipeline:
             final_metadata = metadata or {}
             final_metadata['document_id'] = document_id
             final_metadata['source_type'] = 'text'
+            final_metadata = normalise_chunk_metadata(final_metadata, collection_name)
 
             # 2. Chunk the content
             chunker = self._select_chunker(chunker_type, final_metadata)
@@ -265,7 +268,7 @@ class IngestionPipeline:
                 if 'metadata' in chunk:
                     chunk_metadata.update(chunk['metadata'])
 
-                metadatas.append(chunk_metadata)
+                metadatas.append(normalise_chunk_metadata(chunk_metadata, collection_name))
 
             collection = self.retriever.client.get_collection(collection_name)
             collection.add(
@@ -334,7 +337,7 @@ class IngestionPipeline:
         self,
         file_extension: str,
         metadata: Optional[Dict[str, Any]] = None
-    ) -> Optional[DocumentProcessor]:
+    ) -> Optional[BaseDocumentProcessor]:
         """Select appropriate processor based on file type and metadata"""
 
         # Check if it's an audit report (ECAP format)

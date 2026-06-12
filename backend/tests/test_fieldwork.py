@@ -1,25 +1,19 @@
-﻿"""
+"""
 Unit tests for fieldwork API endpoints.
 
 Covers:
-  - POST /api/v1/fieldwork/population-test/<audit_id> â€” auth required, returns result
-  - GET  /api/v1/fieldwork/population-test/sample/<audit_id> â€” auth required
-  - POST /api/v1/fieldwork/assist/<audit_id> â€” auth required
-  - GET  /api/v1/fieldwork/progress/<audit_id> â€” auth required
-  - GET  /api/v1/fieldwork/summary/<audit_id> â€” auth required
+  - POST /api/v1/fieldwork/population-test/<audit_id> — auth required, returns result
+  - GET  /api/v1/fieldwork/population-test/sample/<audit_id> — auth required
+  - POST /api/v1/fieldwork/assist/<audit_id> — auth required
+  - GET  /api/v1/fieldwork/progress/<audit_id> — auth required
+  - GET  /api/v1/fieldwork/summary/<audit_id> — auth required
   - Unauthenticated requests return 401
 """
 import uuid
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models.audit import Audit
 from src.constants import UserRole
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 def _make_audit(db, assigned_to=None):
@@ -52,7 +46,7 @@ class TestPopulationTest:
             json={'test_type': 'all'},
             headers=_auth_header(token),
         )
-        # Service may return partial result or 200 with service-level error dict â€” either is valid
+        # Service may return partial result or 200 with service-level error dict — either is valid
         assert resp.status_code in (200, 202)
         body = resp.get_json()
         assert body is not None

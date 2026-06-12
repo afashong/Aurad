@@ -18,6 +18,10 @@ export interface LoginResponse {
   message?: string;
 }
 
+export interface SendOtpResponse {
+  message: string;
+}
+
 export interface OnboardingResponse {
   message: string;
   user: User;
@@ -43,6 +47,33 @@ class AuthService {
       setAccessToken(response.data.token);
       // User profile is kept exclusively in AuthContext React state.
       // sessionStorage is XSS-readable, so we do not persist the user object there.
+    }
+
+    return response;
+  }
+
+  async sendLoginOtp(email: string): Promise<ApiResponse<SendOtpResponse>> {
+    return await api.post<SendOtpResponse>('/auth/send-otp', { email });
+  }
+
+  async verifyLoginOtp(email: string, code: string): Promise<ApiResponse<LoginResponse>> {
+    const response = await api.post<LoginResponse>('/auth/verify-login-otp', { email, code });
+
+    if (response.data?.token && response.data?.user) {
+      setAccessToken(response.data.token);
+    }
+
+    return response;
+  }
+
+  /**
+   * Passwordless login using only an authenticator (TOTP) code.
+   */
+  async totpLogin(username: string, code: string): Promise<ApiResponse<LoginResponse>> {
+    const response = await api.post<LoginResponse>('/auth/totp-login', { username, code });
+
+    if (response.data?.token && response.data?.user) {
+      setAccessToken(response.data.token);
     }
 
     return response;

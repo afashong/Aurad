@@ -64,6 +64,7 @@ class Config:
     # Local DB auth â€” verifies bcrypt hashes directly; use in CI/load-test
     # environments where neither LDAP nor the mock fixture service is available.
     USE_LOCAL_AUTH = os.getenv('USE_LOCAL_AUTH', 'False').lower() == 'true'
+    ALLOW_LOCAL_AUTH_PROD = os.getenv('ALLOW_LOCAL_AUTH_PROD', 'False').lower() == 'true'
 
     # Ollama / AI Models
     OLLAMA_API_URL = os.getenv('OLLAMA_API_URL', 'http://host.docker.internal:11434')
@@ -155,6 +156,12 @@ class Config:
     REAUTH_TIMEOUT_SECONDS = int(os.getenv('REAUTH_TIMEOUT_SECONDS', '300'))  # 5 minutes
     REAUTH_USE_REDIS = os.getenv('REAUTH_USE_REDIS', 'False').lower() == 'true'
 
+    # Email OTP login. Codes are hashed at rest, expire after this TTL, and are
+    # consumed on successful login.
+    OTP_TTL_MINUTES = int(os.getenv('OTP_TTL_MINUTES', '30'))
+    OTP_MAX_ATTEMPTS = int(os.getenv('OTP_MAX_ATTEMPTS', '5'))
+    LOG_OTP_IN_NON_PRODUCTION = os.getenv('LOG_OTP_IN_NON_PRODUCTION', 'False').lower() == 'true'
+
     # Shared secret for integrated apps calling /integrations/verify-sso.
     # All integrated apps (ADERM, PreRat, ARat, Forma) must send this in
     # X-Integration-Secret header when verifying SSO tokens server-to-server.
@@ -162,13 +169,16 @@ class Config:
 
     # Celery / Redis
     REDIS_URL = os.getenv('REDIS_URL', 'redis://host.docker.internal:6379/0')
-    CELERY_BROKER_URL = REDIS_URL
-    CELERY_RESULT_BACKEND = REDIS_URL
+    CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', REDIS_URL)
+    CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', REDIS_URL)
+    CACHE_REDIS_URL = os.getenv('CACHE_REDIS_URL', REDIS_URL)
+    RATE_LIMIT_REDIS_URL = os.getenv('RATE_LIMIT_REDIS_URL', REDIS_URL)
+    SESSION_REDIS_URL = os.getenv('SESSION_REDIS_URL', RATE_LIMIT_REDIS_URL)
     HEALTH_REQUIRE_REDIS = os.getenv('HEALTH_REQUIRE_REDIS', 'False').lower() == 'true'
     HEALTH_REQUIRE_CELERY = os.getenv('HEALTH_REQUIRE_CELERY', 'False').lower() == 'true'
 
     # Rate limiter â€” shared across all gunicorn workers via Redis
-    RATELIMIT_STORAGE_URI = REDIS_URL
+    RATELIMIT_STORAGE_URI = RATE_LIMIT_REDIS_URL
     RATELIMIT_HEADERS_ENABLED = True   # expose X-RateLimit-* response headers
 
     # Application Settings
@@ -314,6 +324,13 @@ class ProductionConfig(Config):
     REAUTH_USE_REDIS = True
     HEALTH_REQUIRE_REDIS = os.getenv('HEALTH_REQUIRE_REDIS', 'True').lower() == 'true'
     HEALTH_REQUIRE_CELERY = os.getenv('HEALTH_REQUIRE_CELERY', 'True').lower() == 'true'
+    if USE_LOCAL_AUTH and not ALLOW_LOCAL_AUTH_PROD:
+        raise ValueError(
+            'USE_LOCAL_AUTH must be false in production unless '
+            'ALLOW_LOCAL_AUTH_PROD=true is explicitly set for break-glass.'
+        )
+    if LOG_OTP_IN_NON_PRODUCTION:
+        raise ValueError('LOG_OTP_IN_NON_PRODUCTION must be false in production')
 
     # Webhook and integration secrets â€” must be rotated from defaults
     ADERM_WEBHOOK_SECRET = _require_secret('ADERM_WEBHOOK_SECRET')
@@ -328,11 +345,12 @@ class ProductionConfig(Config):
 
 class TestingConfig(Config):
     """Testing configuration"""
+    FLASK_ENV = 'testing'
     TESTING = True
-    # Use DATABASE_URL from the environment when set (CI spins up a real Postgres
-    # container and exports this var so tests run against the same dialect as prod).
-    # Fall back to SQLite only for local runs where no DB is available.
-    SQLALCHEMY_DATABASE_URI = os.getenv('DATABASE_URL', 'sqlite:///:memory:')
+    # Use a dedicated test database override when CI needs a real Postgres
+    # container. Do not read DATABASE_URL here: local/UAT .env files often point
+    # at production-like databases and must not bleed into unit tests.
+    SQLALCHEMY_DATABASE_URI = os.getenv('TEST_DATABASE_URL', 'sqlite:///:memory:')
     SQLALCHEMY_ENGINE_OPTIONS = {}
     USE_MOCK_AUTH = True
     # Disable rate limiting in tests

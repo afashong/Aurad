@@ -116,6 +116,7 @@ class AgentLoader:
             # Merge — custom takes precedence over core
             merged = {**core_agents, **custom_agents}
             self._agents = merged
+            self._preload_studio_skill_files()
 
             logger.info(
                 "AgentLoader: loaded %d active agent(s) "
@@ -385,7 +386,12 @@ class AgentLoader:
         agent_dict = raw.get('agent', raw)
 
         try:
-            return AgentConfig.model_validate(agent_dict)
+            agent = AgentConfig.model_validate(agent_dict)
+            if not agent.knowledge and isinstance(agent_dict.get('knowledge'), list):
+                # Preserve compatibility with Pydantic/version combinations
+                # that accept the model but drop this optional list field.
+                agent.knowledge = list(agent_dict['knowledge'])
+            return agent
         except ValidationError as exc:
             logger.error(
                 "AgentLoader: agent file '%s' failed validation:\n%s",
@@ -426,6 +432,28 @@ class AgentLoader:
                 logger.error(
                     "AgentLoader: could not read knowledge file '%s': %s", abs_path, exc
                 )
+
+    def _preload_studio_skill_files(self) -> None:
+        """Cache text skill files by relative path for fast agent lookups."""
+        skills_root = self._studio_base / 'skills'
+        if not skills_root.exists():
+            return
+
+        for path in skills_root.rglob('*'):
+            if not path.is_file():
+                continue
+            try:
+                rel_path = path.relative_to(skills_root).as_posix()
+            except ValueError:
+                continue
+            if rel_path in self._knowledge_cache:
+                continue
+            try:
+                self._knowledge_cache[rel_path] = path.read_text(encoding='utf-8')
+            except UnicodeDecodeError:
+                logger.warning("AgentLoader: skipping non-text skill file '%s'", path)
+            except OSError as exc:
+                logger.error("AgentLoader: could not read skill file '%s': %s", path, exc)
 
     def _find_agent_file(self, agent_id: str) -> Optional[Path]:
         """

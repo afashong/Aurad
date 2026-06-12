@@ -19,6 +19,7 @@ from requests.exceptions import ConnectionError as _ConnError, Timeout as _Timeo
 from ..models import db, Audit, Document
 from ..services.http_client import aderm_http as _http
 from ..services.circuit_breaker import OllamaCircuitBreaker
+from .integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class ADERMService:
     @staticmethod
     def _get_headers() -> dict:
         """Build headers for ADERM API calls."""
-        headers = {'Content-Type': 'application/json'}
+        headers = service_headers()
         token = ADERMService.get_api_token()
         if token:
             headers['Authorization'] = f'Bearer {token}'

@@ -4,6 +4,7 @@ Includes infrastructure monitoring, audit logs, and system configuration
 """
 from flask import Blueprint, request, jsonify, g, current_app
 from datetime import datetime, timedelta
+import logging
 import docker
 from requests.exceptions import RequestException as _RequestException
 from ..services.http_client import ollama_http as _ollama_http
@@ -15,6 +16,20 @@ from ._helpers import api_error, safe_int
 
 
 system_bp = Blueprint('system', __name__)
+logger = logging.getLogger(__name__)
+
+_STATUS_ERRORS = {
+    'ollama': 'Cannot connect to Ollama',
+    'docker': 'Cannot connect to Docker',
+    'postgres': 'Cannot connect to database',
+    'vectordb': 'Cannot connect to vector database',
+    'celery': 'Cannot inspect Celery workers',
+}
+
+
+def _safe_status_error(service: str) -> str:
+    """Return client-safe infrastructure error text."""
+    return _STATUS_ERRORS.get(service, 'Service unavailable')
 
 
 @system_bp.route('/agents', methods=['GET'])
@@ -69,6 +84,7 @@ def get_agent_statuses():
 
 
 @system_bp.route('/health', methods=['GET'])
+@require_role([UserRole.SUPER_ADMIN])
 def get_system_health():
     """
     Get overall system health status
@@ -169,9 +185,10 @@ def get_ollama_status():
         }), 200
 
     except _RequestException as e:
+        logger.warning('Ollama status check failed: %s', e)
         return jsonify({
             'status': 'offline',
-            'error': str(e),
+            'error': _safe_status_error('ollama'),
             'models': []
         }), 200
 
@@ -218,9 +235,10 @@ def get_docker_status():
         }), 200
 
     except Exception as e:
+        logger.warning('Docker status check failed: %s', e)
         return jsonify({
             'status': 'unhealthy',
-            'error': str(e),
+            'error': _safe_status_error('docker'),
             'containers': {
                 'healthy': 0,
                 'total': 0
@@ -264,9 +282,10 @@ def get_postgres_status():
             }), 503
 
     except Exception as e:
+        logger.warning('Postgres status check failed: %s', e)
         return jsonify({
             'status': 'unhealthy',
-            'error': str(e),
+            'error': _safe_status_error('postgres'),
             'connections': 0,
             'uptime': '0%'
         }), 503
@@ -298,10 +317,11 @@ def get_vectordb_status():
         }), 200
 
     except Exception as e:
+        logger.warning('Vector DB status check failed: %s', e)
         return jsonify({
             'status': 'unhealthy',
             'backend': 'chromadb',
-            'error': str(e),
+            'error': _safe_status_error('vectordb'),
             'collections': 0
         }), 200
 
@@ -591,7 +611,8 @@ def check_vectordb_health():
             'collection_names': collections,
         }
     except Exception as exc:
-        return {'status': 'unhealthy', 'backend': 'chromadb', 'error': str(exc)}
+        logger.warning('Vector DB health check failed: %s', exc)
+        return {'status': 'unhealthy', 'backend': 'chromadb', 'error': _safe_status_error('vectordb')}
 
 
 def check_celery_health():
@@ -620,7 +641,8 @@ def check_celery_health():
             'worker_names': worker_names,
         }
     except Exception as exc:
-        return {'status': 'unhealthy', 'error': f'Celery inspect failed: {exc}'}
+        logger.warning('Celery health check failed: %s', exc)
+        return {'status': 'unhealthy', 'error': _safe_status_error('celery')}
 
 
 # â”€â”€â”€ Agent & Model Runtime Configuration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -758,7 +780,8 @@ def load_model(model_name: str):
             
             return jsonify({'success': True, 'model': model_name, 'status': 'loaded'}), 200
     except Exception as e:
-        log_api_access(resource_type='system', action='load_model', resource_id=model_name, success=False, details={'error': str(e)})
+        logger.warning('Model load failed for %s: %s', model_name, e)
+        log_api_access(resource_type='system', action='load_model', resource_id=model_name, success=False, details={'error': 'Failed to load model'})
         body, status = api_error(e, 'Failed to load model')
         return jsonify(body), status
 

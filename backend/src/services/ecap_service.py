@@ -9,6 +9,7 @@ from ..models import Audit, Finding, Report
 from requests.exceptions import ConnectionError as _ConnError, Timeout as _Timeout
 from .http_client import forma_http as _http
 from .circuit_breaker import OllamaCircuitBreaker
+from .integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +169,7 @@ Respond ONLY with valid JSON.
                 f"{forma_url}/api/ecap/generate",
                 json=forma_payload,
                 timeout=30,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
             
             if response.status_code in (200, 201):
@@ -201,7 +202,8 @@ Respond ONLY with valid JSON.
             forma_url = ECAPFormaService.get_forma_url()
             response = _http.get(
                 f"{forma_url}/api/jobs/{forma_job_id}",
-                timeout=10
+                timeout=10,
+                headers=service_headers(content_type=False),
             )
             
             if response.status_code == 200:

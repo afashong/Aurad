@@ -13,11 +13,12 @@ from .templates import templates_bp
 from .document_requests import doc_requests_bp
 from .fieldwork import fieldwork_bp
 from .learning import learning_bp
+from .documentation import documentation_bp
 from .responses import paginated, ok, created, error as api_error
 
 __all__ = [
     'auth_bp', 'audits_bp', 'users_bp', 'reports_bp', 'system_bp',
     'integrations_bp', 'chat_bp', 'findings_bp', 'forma_bp', 'docs_bp',
     'meetings_bp', 'templates_bp', 'doc_requests_bp', 'fieldwork_bp', 'learning_bp',
-    'paginated', 'ok', 'created', 'api_error',
+    'documentation_bp', 'paginated', 'ok', 'created', 'api_error',
 ]

@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "test": "vitest run",
+    "build": "vite build --config vite.config.mjs --configLoader native",
+    "test": "vitest run --config vitest.config.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui"
@@ -101,12 +101,6 @@
     },
     "react-dom": {
       "optional": true
-    }
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": ["@tailwindcss/oxide", "esbuild"],
-    "overrides": {
-      "vite": "6.3.5"
     }
   }
 }

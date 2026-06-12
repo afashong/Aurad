@@ -15,14 +15,8 @@ Covers:
 """
 import uuid
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models import Audit
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 @pytest.fixture
@@ -48,6 +42,23 @@ class TestLearningInsights:
         resp = client.get(f'/api/v1/learning/insights/{sample_audit.id}', headers=_auth_header(token))
         assert resp.status_code in (200, 404)
 
+    def test_auditor_cannot_read_unassigned_audit_insights(self, client, db, admin_user, auditor_user):
+        audit = Audit(
+            name='Other Audit',
+            audit_code=f'AUD-{uuid.uuid4().hex[:8].upper()}',
+            audit_type='internal',
+            created_by=admin_user.id,
+            assigned_to=admin_user.id,
+            department='IT',
+            status='completed',
+        )
+        db.session.add(audit)
+        db.session.commit()
+
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
+        resp = client.get(f'/api/v1/learning/insights/{audit.id}', headers=_auth_header(token))
+        assert resp.status_code == 403
+
 
 class TestLearningPush:
     def test_push_prerat_requires_auth(self, client, sample_audit):
@@ -68,6 +79,23 @@ class TestLearningPush:
         token = _get_token(client, admin_user, 'AdminP@ss123')
         resp = client.post(f'/api/v1/learning/push/all/{sample_audit.id}', headers=_auth_header(token))
         assert resp.status_code in (200, 201, 400, 404)
+
+    def test_auditor_cannot_push_unassigned_audit(self, client, db, admin_user, auditor_user):
+        audit = Audit(
+            name='Other Push Audit',
+            audit_code=f'AUD-{uuid.uuid4().hex[:8].upper()}',
+            audit_type='internal',
+            created_by=admin_user.id,
+            assigned_to=admin_user.id,
+            department='IT',
+            status='completed',
+        )
+        db.session.add(audit)
+        db.session.commit()
+
+        token = _get_token(client, auditor_user, 'AuditorP@ss123')
+        resp = client.post(f'/api/v1/learning/push/prerat/{audit.id}', headers=_auth_header(token))
+        assert resp.status_code == 403
 
 
 class TestLearningAutoSync:

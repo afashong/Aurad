@@ -49,7 +49,7 @@ def invalidate_compliance_score_cache() -> None:
         from flask import current_app
         import redis
 
-        url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+        url = current_app.config.get('CACHE_REDIS_URL', 'redis://localhost:6379/2')
         client = redis.Redis.from_url(url, decode_responses=True, socket_timeout=1)
         for key in client.scan_iter('compliance_score:*', count=100):
             client.delete(key)

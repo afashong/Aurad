@@ -128,6 +128,13 @@ def _auth_header(token):
     return {'Authorization': f'Bearer {token}'}
 
 
+def _get_token(client, user, password):
+    """Helper: log in a fixture user and return the access token."""
+    resp = _login(client, user.username, password)
+    data = resp.get_json() or {}
+    return data.get('token') or data.get('accessToken')
+
+
 @pytest.fixture
 def token(client, admin_user):
     """Generate a valid JWT token for the admin user."""

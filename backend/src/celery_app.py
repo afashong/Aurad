@@ -111,6 +111,7 @@ def make_celery(app):
             'workflow_tasks.run_workflow': {'queue': 'heavy'},
             'deadline_tasks.send_deadline_reminders': {'queue': 'default'},
             'document_tasks.retry_failed_webhooks': {'queue': 'default'},
+            'notification_tasks.retry_failed_emails': {'queue': 'default'},
             'document_tasks.parse_aderm_document': {'queue': 'default'},
             'document_tasks.process_document_with_agents': {'queue': 'heavy'},
             'forma_cleanup_tasks.cleanup_forma_files': {'queue': 'default'},
@@ -131,6 +132,11 @@ def make_celery(app):
             # Every 5 minutes — retry failed webhook deliveries
             'webhook-retry-every-5min': {
                 'task': 'document_tasks.retry_failed_webhooks',
+                'schedule': crontab(minute='*/5'),
+            },
+            # Every 5 minutes — retry failed outbound email deliveries
+            'email-retry-every-5min': {
+                'task': 'notification_tasks.retry_failed_emails',
                 'schedule': crontab(minute='*/5'),
             },
             # Nightly at 01:00 UTC — delete expired rows from revoked_tokens

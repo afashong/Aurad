@@ -11,12 +11,12 @@ ARG VITE_ARAT_URL=
 
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # pnpm v9+ blocks native build scripts by default (ERR_PNPM_IGNORED_BUILDS).
 # Install with --ignore-scripts to skip the guard, then rebuild only the two
 # packages that actually need native compilation (@tailwindcss/oxide, esbuild).
 RUN corepack enable pnpm && \
-    pnpm install --ignore-scripts && \
+    pnpm install --frozen-lockfile --ignore-scripts && \
     pnpm rebuild @tailwindcss/oxide esbuild
 
 COPY . .

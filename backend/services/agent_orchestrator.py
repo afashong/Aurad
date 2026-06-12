@@ -122,7 +122,7 @@ class StudioOrchestrator:
         }
         agents = agent_loader.find_agents_for_trigger('document_type', document_type)
         return await self._fan_out(
-            trigger_type='document_upload',
+            trigger_type='document_type',
             trigger_id=document_id,
             agents=agents,
             event_context=context,

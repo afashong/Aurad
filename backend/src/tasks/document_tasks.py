@@ -25,11 +25,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 import os
 from ..extensions import celery
 from ..models import db, Document, Audit, User, WebhookDeliveryLog
+from ..services.url_security import validate_public_https_url
 
 logger = logging.getLogger(__name__)
 
 PARSE_SOFT_LIMIT = 270   # 4.5 min
 PARSE_HARD_LIMIT = 300   # 5 min
+MAX_REMOTE_DOCUMENT_BYTES = 50 * 1024 * 1024
 
 
 def _download_bytes(url: str, timeout: int = 60) -> bytes:
@@ -41,6 +43,8 @@ def _download_bytes(url: str, timeout: int = 60) -> bytes:
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
     
+    validate_public_https_url(url, label='document_url')
+
     session = requests.Session()
     retry_strategy = Retry(
         total=3,
@@ -48,15 +52,25 @@ def _download_bytes(url: str, timeout: int = 60) -> bytes:
         status_forcelist=[500, 502, 503, 504],
     )
     adapter = HTTPAdapter(max_retries=retry_strategy)
-    session.mount('http://', adapter)
     session.mount('https://', adapter)
     
-    response = session.get(url, timeout=timeout, stream=True)
+    response = session.get(url, timeout=timeout, stream=True, allow_redirects=False)
     response.raise_for_status()
+
+    if 300 <= response.status_code < 400:
+        raise ValueError('document_url redirects are not allowed')
+
+    content_length = response.headers.get('Content-Length')
+    if content_length and int(content_length) > MAX_REMOTE_DOCUMENT_BYTES:
+        raise ValueError('Remote document is too large')
     
     chunks = []
+    total = 0
     for chunk in response.iter_content(chunk_size=8192):
         if chunk:
+            total += len(chunk)
+            if total > MAX_REMOTE_DOCUMENT_BYTES:
+                raise ValueError('Remote document is too large')
             chunks.append(chunk)
     
     return b''.join(chunks)

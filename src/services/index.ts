@@ -21,6 +21,9 @@ export type { Meeting, MeetingListResponse, CreateMeetingRequest, Approval, Appr
 export type { PreScopingAnalysis, RiskHeatmap, RiskPrediction, DiscussionPoint, HistoricalException, GeneratedChecklist } from './prescoping.service';
 export type { ChatMessage, ChatContext, AuditContext, ChatResponse, QueryResponse, IngestResult } from './ai.service';
 
+export { documentationService } from './documentation.service';
+export type { DocPage, DocPageListResponse, CreateDocPageRequest, UpdateDocPageRequest } from './documentation.service';
+
 // Re-export types
 export type { LoginRequest, LoginResponse, OnboardingResponse } from './auth.service';
 export type { Audit, AuditListResponse, CreateAuditRequest } from './audit.service';

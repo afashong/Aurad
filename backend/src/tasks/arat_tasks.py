@@ -12,6 +12,7 @@ import logging
 import requests
 
 from ..extensions import celery
+from ..services.integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def push_arat_insights(self, payload: dict, arat_url: str):
             f"{arat_url}/api/insights",
             json=payload,
             timeout=15,
-            headers={'Content-Type': 'application/json'},
+            headers=service_headers(),
         )
         response.raise_for_status()
         logger.info(

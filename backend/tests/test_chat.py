@@ -19,22 +19,19 @@ import uuid
 import pytest
 from types import SimpleNamespace
 from flask import g
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models import Audit
 from src.api.chat import _extract_audit_context, _stream_model_map
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
+from src.ai.access_scope import build_rag_access_filter, normalise_chunk_metadata
 
 
 class FakeAIService:
-    async def chat(self, messages, use_rag=True, n_results=5):
+    async def chat(self, messages, use_rag=True, n_results=5, filters=None):
+        self.last_chat = {'messages': messages, 'use_rag': use_rag, 'n_results': n_results, 'filters': filters}
         return {'response': 'ok', 'sources': [], 'type': 'test'}
 
     async def rag_query(self, **kwargs):
+        self.last_rag_query = kwargs
         return {'answer': 'ok', 'sources': []}
 
     async def ingest_document(self, **kwargs):
@@ -51,6 +48,7 @@ class FakeAIService:
         self.cleared_collection = collection_name
 
     async def search_across_collections(self, **kwargs):
+        self.last_search = kwargs
         return [{
             'id': 'doc-1',
             'content': 'policy content',
@@ -157,6 +155,46 @@ class TestChatMessage:
         assert resp.status_code == 200
         assert resp.get_json()['response'] == 'ok'
 
+    def test_rag_access_filter_for_auditor_includes_only_global_and_assigned_audits(
+        self, app, db, auditor_user
+    ):
+        assigned = Audit(
+            name='Assigned Audit',
+            audit_code=f'AUD-{uuid.uuid4().hex[:8].upper()}',
+            audit_type='internal',
+            assigned_to=auditor_user.id,
+            department='HR',
+            created_by=auditor_user.id,
+        )
+        other = Audit(
+            name='Other Audit',
+            audit_code=f'AUD-{uuid.uuid4().hex[:8].upper()}',
+            audit_type='internal',
+            department='Finance',
+            created_by=auditor_user.id,
+        )
+        db.session.add_all([assigned, other])
+        db.session.commit()
+
+        with app.app_context():
+            rag_filter = build_rag_access_filter(auditor_user)
+
+        assert {'scope': 'global'} in rag_filter['$or']
+        assert {'$and': [{'scope': 'audit'}, {'audit_id': assigned.id}]} in rag_filter['$or']
+        assert str(other.id) not in str(rag_filter)
+
+    def test_chunk_metadata_is_scope_normalised(self):
+        metadata = normalise_chunk_metadata(
+            {'title': 'Policy'},
+            collection_name='audit_policies',
+        )
+
+        assert metadata['scope'] == 'global'
+        assert metadata['audit_id'] == 'global'
+        assert metadata['department'] == 'global'
+        assert metadata['classification'] == 'internal'
+        assert metadata['source_type'] == 'audit_policies'
+
 
 class TestRAGQuery:
     def test_query_requires_auth(self, client):
@@ -164,7 +202,8 @@ class TestRAGQuery:
         assert resp.status_code == 401
 
     def test_query_with_auth(self, client, admin_user, sample_audit, monkeypatch):
-        monkeypatch.setattr('src.api.chat._get_service', lambda: FakeAIService())
+        fake_service = FakeAIService()
+        monkeypatch.setattr('src.api.chat._get_service', lambda: fake_service)
         monkeypatch.setattr('src.api.chat._run_async', lambda coro: asyncio.run(coro))
         token = _get_token(client, admin_user, 'AdminP@ss123')
         resp = client.post('/api/v1/chat/query', json={
@@ -173,6 +212,7 @@ class TestRAGQuery:
         }, headers=_auth_header(token))
         assert resp.status_code == 200
         assert resp.get_json()['answer'] == 'ok'
+        assert fake_service.last_rag_query['filters'] == {'scope': {'$in': ['global', 'department', 'audit']}}
 
     def test_query_rejects_invalid_similarity_threshold(self, client, admin_user):
         token = _get_token(client, admin_user, 'AdminP@ss123')
@@ -202,6 +242,10 @@ class TestIngest:
         }, headers=_auth_header(token))
         assert resp.status_code == 201
         assert fake_service.last_ingest['metadata']['collection'] == 'audit_policies'
+        assert fake_service.last_ingest['metadata']['scope'] == 'audit'
+        assert fake_service.last_ingest['metadata']['audit_id'] == sample_audit.id
+        assert fake_service.last_ingest['metadata']['classification'] == 'internal'
+        assert fake_service.last_ingest['metadata']['source_type'] == 'audit_policies'
         assert fake_service.last_ingest['collection_name'] == 'audit_policies'
 
     def test_ingest_rejects_unknown_collection(self, client, admin_user):
@@ -273,12 +317,14 @@ class TestChatSearch:
         assert resp.status_code == 401
 
     def test_search_with_auth(self, client, admin_user, monkeypatch):
-        monkeypatch.setattr('src.api.chat._get_service', lambda: FakeAIService())
+        fake_service = FakeAIService()
+        monkeypatch.setattr('src.api.chat._get_service', lambda: fake_service)
         monkeypatch.setattr('src.api.chat._run_async', lambda coro: asyncio.run(coro))
         token = _get_token(client, admin_user, 'AdminP@ss123')
         resp = client.get('/api/v1/chat/search?q=test', headers=_auth_header(token))
         assert resp.status_code == 200
         assert resp.get_json()['results'][0]['id'] == 'doc-1'
+        assert fake_service.last_search['filters'] == {'scope': {'$in': ['global', 'department', 'audit']}}
 
 
 class TestFindingPrompt:
@@ -343,3 +389,5 @@ class TestUpload:
         assert resp.status_code == 201
         assert resp.get_json()['collection'] == 'audit_policies'
         assert fake_service.last_ingest['collection_name'] == 'audit_policies'
+        assert fake_service.last_ingest['metadata']['scope'] == 'global'
+        assert fake_service.last_ingest['metadata']['classification'] == 'internal'

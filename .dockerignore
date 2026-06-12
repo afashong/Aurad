@@ -4,6 +4,14 @@ dist
 .github
 backend
 docs
+chroma_db
+AURA-uat-ready-package
+.corepack
+.pnpm-store
+ssl
+monitoring
+*.tar
+*.tar.gz
 *.md
 .env
 .env.*

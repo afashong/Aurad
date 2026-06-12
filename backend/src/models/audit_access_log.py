@@ -1,6 +1,10 @@
 import uuid
+import hashlib
+import json
 from datetime import datetime
 from . import db
+from ..services.data_classification import ensure_classification
+from ..services.redaction import redact_obj, redact_text
 
 
 def _truncate(value, max_len):
@@ -24,6 +28,8 @@ class AuditAccessLog(db.Model):
     user_agent = db.Column(db.String(500))
     details = db.Column(db.JSON)
     error_message = db.Column(db.Text)
+    previous_hash = db.Column(db.String(64), nullable=True)
+    entry_hash = db.Column(db.String(64), nullable=False, index=True, default='')
     timestamp = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     # Relationship
@@ -46,8 +52,32 @@ class AuditAccessLog(db.Model):
             'userAgent': self.user_agent,
             'details': self.details,
             'errorMessage': self.error_message,
+            'previousHash': self.previous_hash,
+            'entryHash': self.entry_hash,
             'timestamp': self.timestamp.isoformat() if self.timestamp else None,
         }
+
+    def _hash_payload(self):
+        payload = {
+            'id': self.id,
+            'user_id': self.user_id,
+            'resource_type': self.resource_type,
+            'resource_id': self.resource_id,
+            'action': self.action,
+            'success': self.success,
+            'ip_address': self.ip_address,
+            'user_agent': self.user_agent,
+            'details': self.details,
+            'error_message': self.error_message,
+            'timestamp': self.timestamp.isoformat() if self.timestamp else None,
+            'previous_hash': self.previous_hash,
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str)
+        return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
+    def seal(self):
+        """Calculate the tamper-evident hash for this append-only log row."""
+        self.entry_hash = self._hash_payload()
 
     @staticmethod
     def log_access(user_id, resource_type, action, resource_id=None, success=True,
@@ -59,6 +89,16 @@ class AuditAccessLog(db.Model):
         of an in-flight business operation that later rolls back.
         """
         has_pending_work = bool(db.session.new or db.session.dirty or db.session.deleted)
+        classified_details = ensure_classification(details, resource_type)
+        previous_hash = None
+        with db.session.no_autoflush:
+            previous = (
+                AuditAccessLog.query
+                .order_by(AuditAccessLog.timestamp.desc(), AuditAccessLog.id.desc())
+                .first()
+            )
+            if previous:
+                previous_hash = previous.entry_hash
         log_entry = AuditAccessLog(
             user_id=user_id,
             resource_type=_truncate(resource_type, 100),
@@ -67,9 +107,12 @@ class AuditAccessLog(db.Model):
             success=success,
             ip_address=_truncate(ip_address, 45),
             user_agent=_truncate(user_agent, 500),
-            details=details,
-            error_message=error_message
+            details=redact_obj(classified_details),
+            error_message=redact_text(error_message) if error_message else None,
+            previous_hash=previous_hash,
+            timestamp=datetime.utcnow(),
         )
+        log_entry.seal()
         db.session.add(log_entry)
         if has_pending_work:
             db.session.flush()

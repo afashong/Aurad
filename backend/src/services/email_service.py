@@ -5,14 +5,18 @@ Handles all email notifications for AURA system
 import logging
 from flask_mail import Mail, Message
 from flask import current_app, render_template_string
-from datetime import datetime
-from ..models import User, Audit, Report, db
+from datetime import datetime, timedelta
+from ..models import User, Audit, Report, db, EmailDeliveryLog
 from ..models.finding import Finding
 
 logger = logging.getLogger(__name__)
 
 
 mail = Mail()
+
+# Back-off ladder in minutes for retrying failed outbound emails: 5m, 15m, 1h, 4h, 24h
+_EMAIL_RETRY_LADDER = [5, 15, 60, 240, 1440]
+MAX_EMAIL_RETRIES = 5
 
 
 class EmailService:
@@ -42,6 +46,16 @@ class EmailService:
         mail.init_app(app)
 
     @staticmethod
+    def _build_and_send(recipients, subject, html_body, cc=None, bcc=None):
+        """Build and send a Message. Raises on failure — callers handle errors."""
+        msg = Message(subject=subject, recipients=recipients, html=html_body)
+        if cc:
+            msg.cc = cc
+        if bcc:
+            msg.bcc = bcc
+        mail.send(msg)
+
+    @staticmethod
     def send_email(to, subject, html_body, cc=None, bcc=None):
         """
         Send email
@@ -54,43 +68,129 @@ class EmailService:
             bcc: BCC recipients (optional)
 
         Returns:
-            bool: True if sent successfully
+            bool: True if sent successfully. On failure the message is queued
+            in EmailDeliveryLog for background retry (see notification_tasks).
         """
+        recipients = [to] if isinstance(to, str) else list(to)
+        cc_list = [cc] if isinstance(cc, str) else (list(cc) if cc else None)
+        bcc_list = [bcc] if isinstance(bcc, str) else (list(bcc) if bcc else None)
+
         try:
-            msg = Message(
-                subject=subject,
-                recipients=[to] if isinstance(to, str) else to,
-                html=html_body
-            )
-
-            if cc:
-                msg.cc = [cc] if isinstance(cc, str) else cc
-            if bcc:
-                msg.bcc = [bcc] if isinstance(bcc, str) else bcc
-
-            mail.send(msg)
+            EmailService._build_and_send(recipients, subject, html_body, cc_list, bcc_list)
             return True
         except Exception as e:
             logger.error(
                 'SMTP failure â€” to=%s subject=%r error=%s',
-                to, subject, e,
+                recipients, subject, e,
             )
-            try:
-                from ..models import AuditAccessLog
-                AuditAccessLog.log_access(
-                    user_id=None,
-                    resource_type='email',
-                    action='send_failed',
-                    success=False,
-                    details={
-                        'to': to if isinstance(to, list) else [to],
-                        'subject': subject,
-                    },
-                    error_message=str(e),
-                )
-            except Exception as log_err:
-                logger.warning('Could not persist email failure to DB: %s', log_err)
+            EmailService._queue_for_retry(recipients, subject, html_body, cc_list, bcc_list, e)
             return False
+
+    @staticmethod
+    def _queue_for_retry(recipients, subject, html_body, cc, bcc, error):
+        """Record a failed send in the audit trail and the durable retry queue.
+
+        notification_tasks.retry_failed_emails re-attempts delivery on the
+        _EMAIL_RETRY_LADDER schedule, moving the entry to 'dead_letter' after
+        MAX_EMAIL_RETRIES attempts.
+        """
+        try:
+            from ..models import AuditAccessLog
+            AuditAccessLog.log_access(
+                user_id=None,
+                resource_type='email',
+                action='send_failed',
+                success=False,
+                details={'to': recipients, 'subject': subject},
+                error_message=str(error),
+            )
+        except Exception as log_err:
+            logger.warning('Could not persist email failure to DB: %s', log_err)
+
+        try:
+            has_pending_work = bool(db.session.new or db.session.dirty or db.session.deleted)
+            entry = EmailDeliveryLog(
+                to_email=recipients,
+                cc=cc,
+                bcc=bcc,
+                subject=subject,
+                html_body=html_body,
+                status='failed',
+                error_message=str(error)[:2000],
+                next_retry_at=datetime.utcnow() + timedelta(minutes=_EMAIL_RETRY_LADDER[0]),
+            )
+            db.session.add(entry)
+            if has_pending_work:
+                db.session.flush()
+            else:
+                db.session.commit()
+        except Exception as persist_err:
+            logger.warning('Could not queue email for retry: %s', persist_err)
+            db.session.rollback()
+
+    @staticmethod
+    def send_login_otp(user, otp: str):
+        """Send a 6-digit login OTP to an active AURA user."""
+        if not user or not user.email:
+            return False
+
+        frontend_url = current_app.config.get('FRONTEND_URL', '').rstrip('/')
+        login_url = f'{frontend_url}/login' if frontend_url else '/login'
+        ttl = current_app.config.get('OTP_TTL_MINUTES', 30)
+        user_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.username
+
+        subject = 'Your AURA verification code'
+        html_body = render_template_string("""
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: Arial, sans-serif; line-height: 1.6; color: #1f2937; }
+    .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { background: #003087; color: white; padding: 22px; text-align: center; }
+    .content { background: #f9fafb; padding: 30px; }
+    .code { letter-spacing: 8px; font-size: 34px; font-weight: bold; color: #003087;
+            background: white; border: 1px solid #dbe3ef; padding: 16px 20px;
+            text-align: center; border-radius: 6px; margin: 20px 0; }
+    .warning { background: #fff7ed; border-left: 4px solid #FDB71A; padding: 12px 14px; }
+    .button { background: #003087; color: white; padding: 12px 26px; text-decoration: none;
+              display: inline-block; border-radius: 5px; margin-top: 18px; }
+    .footer { text-align: center; padding: 18px; font-size: 12px; color: #6b7280; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>AURA Login Verification</h1>
+    </div>
+    <div class="content">
+      <p>Dear {{ user_name }},</p>
+      <p>Use this one-time code to sign in to AURA:</p>
+      <div class="code">{{ otp }}</div>
+      <p>This code expires in <strong>{{ ttl }} minutes</strong>.</p>
+      <div class="warning">
+        Never share this code. AURA support will never ask for it.
+      </div>
+      <a href="{{ login_url }}" class="button">Open AURA Login</a>
+      <p style="font-size:12px;color:#6b7280;margin-top:20px;">
+        Code sent: {{ sent_at }} UTC
+      </p>
+    </div>
+    <div class="footer">
+      <p>This is an automated notification from AURA - Audit Intelligence Platform</p>
+    </div>
+  </div>
+</body>
+</html>
+        """,
+            user_name=user_name,
+            otp=otp,
+            ttl=ttl,
+            login_url=login_url,
+            sent_at=datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S'),
+        )
+
+        return EmailService.send_email(user.email, subject, html_body)
 
     @staticmethod
     def send_audit_assignment(audit_id, user_id, assigned_by_id):

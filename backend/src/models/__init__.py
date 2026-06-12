@@ -10,10 +10,12 @@ from .document import Document
 from .report import Report
 from .report_template import ReportTemplate
 from .revoked_token import RevokedToken
+from .login_otp import LoginOtp
 from .finding import Finding
 from .audit_category import AuditCategory
 from .system_config import SystemConfig
 from .webhook_delivery_log import WebhookDeliveryLog
+from .email_delivery_log import EmailDeliveryLog
 from .prerat_sync import PreRatSync
 from .audit_plan import AuditPlan, AuditorCapacity
 from .forma import FormaJob, ECAP_COLUMNS
@@ -25,13 +27,14 @@ from .agent_execution_stats import AgentExecutionStats
 from .agent_analysis_result import AgentAnalysisResult
 from .agent_execution_log import AgentExecutionLog
 from .ai_analysis import AiAnalysis
+from .documentation_page import DocumentationPage
 
 __all__ = [
     'db', 'User', 'RolePermission', 'invalidate_permission_cache', 'Audit',
-    'AuditAccessLog', 'Document', 'Report', 'ReportTemplate', 'RevokedToken',
-    'Finding', 'AuditCategory', 'SystemConfig', 'WebhookDeliveryLog',
+    'AuditAccessLog', 'Document', 'Report', 'ReportTemplate', 'RevokedToken', 'LoginOtp',
+    'Finding', 'AuditCategory', 'SystemConfig', 'WebhookDeliveryLog', 'EmailDeliveryLog',
     'PreRatSync', 'AuditPlan', 'AuditorCapacity', 'FormaJob', 'ECAP_COLUMNS',
     'Meeting', 'Approval', 'Evidence', 'TemplateVersion', 'DocumentRequest', 'RiskScore',
     'ChatConversation', 'AgentExecutionStats', 'AgentAnalysisResult',
-    'AgentExecutionLog', 'AiAnalysis',
+    'AgentExecutionLog', 'AiAnalysis', 'DocumentationPage',
 ]

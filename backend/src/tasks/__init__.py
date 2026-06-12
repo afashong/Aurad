@@ -10,6 +10,7 @@ from .token_cleanup_tasks import prune_revoked_tokens
 from .audit_log_prune_tasks import prune_audit_logs
 from .document_reminder_tasks import send_overdue_reminders, send_upcoming_reminders
 from .reminder_tasks import send_document_chase_reminders, send_auditee_document_chase
+from .notification_tasks import retry_failed_emails
 
 __all__ = [
     'run_workflow_task',
@@ -29,4 +30,5 @@ __all__ = [
     'send_upcoming_reminders',
     'send_document_chase_reminders',
     'send_auditee_document_chase',
+    'retry_failed_emails',
 ]

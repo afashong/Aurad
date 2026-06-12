@@ -100,7 +100,7 @@ class OllamaCircuitBreaker:
         """
         prefix = service_name.upper().replace('-', '_')
         return cls(
-            redis_url=app.config['REDIS_URL'],
+            redis_url=app.config['CACHE_REDIS_URL'],
             failure_threshold=int(app.config.get(f'{prefix}_CB_FAILURE_THRESHOLD',
                                                   app.config.get('OLLAMA_CB_FAILURE_THRESHOLD', 5))),
             failure_window=int(app.config.get(f'{prefix}_CB_FAILURE_WINDOW',

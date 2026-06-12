@@ -193,7 +193,8 @@ CURRENT AUDIT CONTEXT:
         similarity_threshold: float = 0.7,
         current_audit: Optional[Dict[str, Any]] = None,
         chat_history: Optional[List[Dict[str, str]]] = None,
-        system_prompt: Optional[str] = None
+        system_prompt: Optional[str] = None,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Query with automatic collection routing based on query classification
@@ -220,6 +221,7 @@ CURRENT AUDIT CONTEXT:
             query=question,
             collection_names=collections,
             top_k=n_results,
+            filters=filters,
             min_score=similarity_threshold
         )
 
@@ -353,7 +355,8 @@ CURRENT AUDIT CONTEXT:
         n_results: int = 5,
         similarity_threshold: float = 0.7,
         system_prompt: Optional[str] = None,
-        task_type: str = "document_analysis"
+        task_type: str = "document_analysis",
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Process a query through the RAG pipeline
@@ -374,7 +377,8 @@ CURRENT AUDIT CONTEXT:
         relevant_docs = await self.retriever.get_relevant_documents(
             query=question,
             n_results=n_results,
-            similarity_threshold=similarity_threshold
+            similarity_threshold=similarity_threshold,
+            filters=filters,
         )
 
         if not relevant_docs:
@@ -417,7 +421,8 @@ CURRENT AUDIT CONTEXT:
         messages: List[Dict[str, str]],
         n_results: int = 5,
         similarity_threshold: float = 0.7,
-        task_type: str = "chat"
+        task_type: str = "chat",
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Process a chat conversation with RAG context
@@ -447,7 +452,8 @@ CURRENT AUDIT CONTEXT:
         relevant_docs = await self.retriever.get_relevant_documents(
             query=user_message,
             n_results=n_results,
-            similarity_threshold=similarity_threshold
+            similarity_threshold=similarity_threshold,
+            filters=filters,
         )
 
         # Build context

@@ -38,7 +38,8 @@ class AIService:
         self,
         messages: List[Dict[str, str]],
         use_rag: bool = True,
-        n_results: int = 5
+        n_results: int = 5,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Chat with the AI assistant
@@ -55,7 +56,8 @@ class AIService:
             if use_rag:
                 result = await self.rag_pipeline.chat(
                     messages=messages,
-                    n_results=n_results
+                    n_results=n_results,
+                    filters=filters,
                 )
                 return {
                     "response": result["response"],
@@ -82,7 +84,8 @@ class AIService:
         similarity_threshold: float = 0.7,
         system_prompt: Optional[str] = None,
         current_audit: Optional[Dict[str, Any]] = None,
-        auto_route: bool = True
+        auto_route: bool = True,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Query the RAG system with optional automatic collection routing
@@ -106,7 +109,8 @@ class AIService:
                     n_results=n_results,
                     similarity_threshold=similarity_threshold,
                     current_audit=current_audit,
-                    system_prompt=system_prompt
+                    system_prompt=system_prompt,
+                    filters=filters,
                 )
             else:
                 # Use standard single-collection query
@@ -114,7 +118,8 @@ class AIService:
                     question=query,
                     n_results=n_results,
                     similarity_threshold=similarity_threshold,
-                    system_prompt=system_prompt
+                    system_prompt=system_prompt,
+                    filters=filters,
                 )
             return result
 
@@ -180,7 +185,8 @@ class AIService:
         self,
         query: str,
         n_results: int = 5,
-        similarity_threshold: float = 0.7
+        similarity_threshold: float = 0.7,
+        filters: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Search for relevant documents
@@ -197,7 +203,8 @@ class AIService:
             docs = await self.rag_pipeline.retriever.get_relevant_documents(
                 query=query,
                 n_results=n_results,
-                similarity_threshold=similarity_threshold
+                similarity_threshold=similarity_threshold,
+                filters=filters,
             )
             return docs
 

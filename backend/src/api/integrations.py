@@ -76,7 +76,7 @@ _SSO_CODE_PREFIX = 'aura:sso_code:'
 def _get_sso_redis():
     """Return a Redis client for SSO code storage. Swappable in tests."""
     try:
-        redis_url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+        redis_url = current_app.config.get('SESSION_REDIS_URL', 'redis://localhost:6379/3')
         return _redis_lib.from_url(redis_url, decode_responses=True, socket_timeout=1)
     except Exception:
         return None

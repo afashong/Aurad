@@ -12,16 +12,12 @@ Covers:
   - GET  /api/v1/forma/ecap-columns — get E_CAP column mappings
 """
 import uuid
+from datetime import datetime
 import pytest
 import io
-from .conftest import _login, _auth_header
-from src.models import Audit
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
+from .conftest import _get_token, _auth_header
+from src.constants import UserRole
+from src.models import Audit, FormaJob
 
 
 @pytest.fixture
@@ -70,6 +66,26 @@ class TestFormaJobStatus:
     def test_list_jobs(self, client, admin_user):
         token = _get_token(client, admin_user, 'AdminP@ss123')
         resp = client.get('/api/v1/forma/jobs', headers=_auth_header(token))
+        assert resp.status_code == 200
+
+    def test_audit_head_enum_role_can_view_jobs(self, client, db, admin_user, auditor_user):
+        admin_user.role = UserRole.AUDIT_HEAD
+        admin_user.department = 'IT'
+        job = FormaJob(
+            id=str(uuid.uuid4()),
+            created_by=auditor_user.id,
+            source_filename='source.csv',
+            source_path='source.csv',
+            source_columns=['A'],
+            source_row_count=1,
+            status='uploaded',
+            created_at=datetime.utcnow(),
+        )
+        db.session.add(job)
+        db.session.commit()
+
+        token = _get_token(client, admin_user, 'AdminP@ss123')
+        resp = client.get(f'/api/v1/forma/job/{job.id}', headers=_auth_header(token))
         assert resp.status_code == 200
 
 

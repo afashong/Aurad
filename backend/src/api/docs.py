@@ -82,8 +82,7 @@ def swagger_ui():
       presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
       layout: "BaseLayout",
       requestInterceptor: (req) => {{
-        const token = localStorage.getItem("aura_token");
-        if (token) req.headers["Authorization"] = "Bearer " + token;
+        req.credentials = "include";
         return req;
       }}
     }});

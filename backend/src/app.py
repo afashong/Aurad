@@ -6,9 +6,10 @@ Flask application with role-based access control
 import logging
 import os
 import re
+import secrets
 import uuid
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_migrate import Migrate
 from sqlalchemy import text
@@ -19,7 +20,7 @@ from .models import db
 from .api import (
     auth_bp, audits_bp, users_bp, reports_bp, system_bp, integrations_bp,
     chat_bp, findings_bp, forma_bp, docs_bp, meetings_bp, templates_bp,
-    doc_requests_bp, fieldwork_bp, learning_bp,
+    doc_requests_bp, fieldwork_bp, learning_bp, documentation_bp,
 )
 from .api.workflows import workflows_bp
 from .api.evidence import evidence_bp
@@ -45,6 +46,35 @@ def _normalize_path(path: str) -> str:
     return path
 
 
+_CSRF_MUTATING_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
+
+
+def _has_bearer_authorization() -> bool:
+    auth_header = request.headers.get('Authorization', '')
+    parts = auth_header.split()
+    return len(parts) == 2 and parts[0].lower() == 'bearer' and bool(parts[1])
+
+
+def _is_cookie_authenticated_write() -> bool:
+    if request.method not in _CSRF_MUTATING_METHODS:
+        return False
+    if request.method == 'OPTIONS':
+        return False
+    # Bearer-token clients are not vulnerable to browser CSRF because a hostile
+    # origin cannot attach the Authorization header.
+    if _has_bearer_authorization():
+        return False
+    return bool(request.cookies.get('aura_token') or request.cookies.get('aura_refresh'))
+
+
+def _validate_csrf_header() -> bool:
+    cookie_token = request.cookies.get('aura_csrf', '')
+    header_token = request.headers.get('X-CSRF-Token', '')
+    if not cookie_token or not header_token:
+        return False
+    return secrets.compare_digest(cookie_token, header_token)
+
+
 # ── Structured logging ────────────────────────────────────────────────────────
 
 class _CorrelationIdFilter(logging.Filter):
@@ -61,6 +91,18 @@ class _CorrelationIdFilter(logging.Filter):
         except RuntimeError:
             from .extensions import correlation_id_ctx
             record.correlation_id = getattr(correlation_id_ctx, 'current', '-')
+        try:
+            from .services.redaction import redact_obj, redact_text
+            record.msg = redact_text(record.msg)
+            if record.args:
+                if isinstance(record.args, tuple):
+                    record.args = tuple(redact_obj(arg) for arg in record.args)
+                elif isinstance(record.args, dict):
+                    record.args = redact_obj(record.args)
+                else:
+                    record.args = redact_obj(record.args)
+        except Exception:
+            pass
         return True
 
 
@@ -307,6 +349,14 @@ def create_app(config_name=None):
         import time
         g.request_start_time = time.time()
 
+    @app.before_request
+    def _enforce_cookie_csrf():
+        if not _is_cookie_authenticated_write():
+            return None
+        if _validate_csrf_header():
+            return None
+        return jsonify({'error': 'Missing or invalid CSRF token'}), 403
+
     # ── Prometheus metrics ────────────────────────────────────────────────────
     # Exposes /metrics for Prometheus scraping (request counts, latencies,
     # in-flight requests).  Opt-in via PROMETHEUS_METRICS_ENABLED=true so the
@@ -350,6 +400,7 @@ def create_app(config_name=None):
     app.register_blueprint(doc_requests_bp,    url_prefix=f'{_V1}/document-requests')
     app.register_blueprint(fieldwork_bp,      url_prefix=f'{_V1}/fieldwork')
     app.register_blueprint(learning_bp,        url_prefix=f'{_V1}/learning')
+    app.register_blueprint(documentation_bp,   url_prefix=f'{_V1}/documentation')
 
     from .api.websocket import push_event  # noqa
     from .api.studio import studio_bp
@@ -398,7 +449,7 @@ def create_app(config_name=None):
     # Health check endpoint
     @app.route('/health')
     def health():
-        """Health check endpoint for monitoring"""
+        """Minimal unauthenticated liveness endpoint for container health checks."""
         checks = {}
         try:
             # Test database connection
@@ -442,10 +493,7 @@ def create_app(config_name=None):
         status = 'healthy' if all(checks[name] == 'healthy' for name in required) else 'unhealthy'
         http_status = 200 if status == 'healthy' else 503
 
-        return jsonify({
-            'status': status,
-            'checks': checks,
-        }), http_status
+        return jsonify({'status': status}), http_status
 
     # Error handlers
     @app.errorhandler(404)

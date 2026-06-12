@@ -73,7 +73,7 @@ def get_session_store() -> RedisSessionStore:
     """Get or create the session store instance."""
     global _session_store
     if _session_store is None:
-        redis_url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+        redis_url = current_app.config.get('SESSION_REDIS_URL', 'redis://localhost:6379/3')
         _session_store = RedisSessionStore(redis_url)
     return _session_store
 

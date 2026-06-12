@@ -7,6 +7,7 @@ into PreRat and ARat.
 import logging
 from datetime import datetime
 from flask import current_app
+from .integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ class LearningService:
                 f"{prerat_url}/api/insights/sync",
                 json=payload,
                 timeout=15,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
             
             if response.status_code in (200, 201):
@@ -195,7 +196,7 @@ class LearningService:
                 f"{arat_url}/api/risk-profile/sync",
                 json=payload,
                 timeout=15,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
             
             if response.status_code in (200, 201):

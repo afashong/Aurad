@@ -33,6 +33,16 @@ export function getAccessToken(): string | null {
   return _accessToken;
 }
 
+function getCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const prefix = `${name}=`;
+  const value = document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+  return value ? decodeURIComponent(value.slice(prefix.length)) : null;
+}
+
 class ApiClient {
   private baseURL: string;
   private isRefreshing = false;
@@ -44,6 +54,15 @@ class ApiClient {
 
   private getToken(): string | null {
     return getAccessToken();
+  }
+
+  private shouldBypassRefreshOn401(input: RequestInfo): boolean {
+    const url = typeof input === 'string' ? input : input.url;
+    return [
+      '/auth/login',
+      '/auth/verify-login-otp',
+      '/auth/refresh',
+    ].some((endpoint) => url.includes(endpoint));
   }
 
   private setToken(token: string): void {
@@ -58,6 +77,23 @@ class ApiClient {
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    const csrfToken = getCookie('aura_csrf');
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    return headers;
+  }
+
+  private getUploadHeaders(): HeadersInit {
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const csrfToken = getCookie('aura_csrf');
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
     return headers;
   }
 
@@ -70,6 +106,7 @@ class ApiClient {
       const response = await fetch(`${this.baseURL}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
+        headers: this.getUploadHeaders(),
       });
       if (!response.ok) return null;
       const data = await response.json();
@@ -143,7 +180,7 @@ class ApiClient {
     init: RequestInit,
   ): Promise<Response> {
     let response = await fetch(input, init);
-    if (response.status !== 401) return response;
+    if (response.status !== 401 || this.shouldBypassRefreshOn401(input)) return response;
 
     const newToken = await this.handle401();
     if (!newToken) {
@@ -252,11 +289,24 @@ class ApiClient {
           formData.append(key, additionalData[key]);
         });
       }
-      const token = this.getToken();
-      const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
       const response = await this.fetchWithRefresh(`${this.baseURL}${endpoint}`, {
         method: 'POST',
-        headers,
+        headers: this.getUploadHeaders(),
+        credentials: 'include',
+        body: formData,
+      });
+      return await this.handleResponse<T>(response);
+    } catch (error: any) {
+      if (error?.status === 401) return { error: 'Session expired' };
+      return { error: error instanceof Error ? error.message : 'Upload failed' };
+    }
+  }
+
+  async uploadFormData<T = any>(endpoint: string, formData: FormData): Promise<ApiResponse<T>> {
+    try {
+      const response = await this.fetchWithRefresh(`${this.baseURL}${endpoint}`, {
+        method: 'POST',
+        headers: this.getUploadHeaders(),
         credentials: 'include',
         body: formData,
       });

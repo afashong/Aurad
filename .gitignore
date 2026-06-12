@@ -1,5 +1,7 @@
 # ── Dependencies ──────────────────────────────────────────────────────────────
 node_modules/
+.corepack/
+.pnpm-store/
 .pnp
 .pnp.js
 
@@ -82,6 +84,29 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# ── Docker image archives (never commit — can be hundreds of MB) ──────────────
+*.tar
+*.tar.gz
+
+# ── Celery runtime files ──────────────────────────────────────────────────────
+celerybeat-schedule
+celerybeat.pid
+
+# ── SSL / TLS private keys and certificates ───────────────────────────────────
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+
+# ── ChromaDB vector-store runtime data ───────────────────────────────────────
+chroma_db/
+
+# ── Python type-checker & linter caches ──────────────────────────────────────
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
 
 # ── Claude Code ───────────────────────────────────────────────────────────────
 .claude/

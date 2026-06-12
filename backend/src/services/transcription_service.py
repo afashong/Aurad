@@ -4,11 +4,11 @@ Speech-to-text for meeting audio files
 """
 import logging
 import os
-import ipaddress
-import socket
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlparse
+
+from .url_security import validate_public_https_url
 
 logger = logging.getLogger(__name__)
 
@@ -27,23 +27,13 @@ _SAFE_AUDIO_URL_ERRORS = frozenset({
 
 def validate_remote_audio_url(audio_url: str) -> None:
     """Require public HTTPS URLs before fetching remote audio."""
-    parsed = urlparse(audio_url or '')
-    if parsed.scheme != 'https':
-        raise ValueError('audio_url must use https')
-    if not parsed.hostname:
-        raise ValueError('audio_url must include a hostname')
-    if parsed.username or parsed.password:
-        raise ValueError('audio_url must not include credentials')
-
     try:
-        addr_infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise ValueError('audio_url hostname could not be resolved') from exc
-
-    for info in addr_infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            raise ValueError('audio_url hostname resolves to a non-public address')
+        validate_public_https_url(audio_url, label='audio_url')
+    except ValueError as exc:
+        message = str(exc)
+        if message.startswith('audio_url '):
+            raise
+        raise ValueError(message.replace('url ', 'audio_url ', 1)) from exc
 
 
 def _suffix_from_url(audio_url: str) -> str:

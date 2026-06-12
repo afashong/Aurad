@@ -12,6 +12,11 @@ import httpx
 from flask import Blueprint, request, jsonify, g, Response, stream_with_context, current_app
 
 from ..services.ai_service import AIService
+from ..ai.access_scope import (
+    AUDIT_SCOPED_COLLECTIONS,
+    build_rag_access_filter,
+    normalise_chunk_metadata,
+)
 from ..ai.prompts import get_audit_context_prompt, AUDIT_PROMPTS
 from ..middleware.auth import require_auth, require_role
 from ..constants import UserRole
@@ -186,6 +191,7 @@ def chat():
     )
 
     service = _get_service()
+    rag_filter = build_rag_access_filter(g.current_user)
     try:
         if should_stream:
             # Step 1: Retrieval only (no LLM) — get relevant docs and sources
@@ -197,6 +203,7 @@ def chat():
                         query=message,
                         n_results=n_results,
                         similarity_threshold=0.7,
+                        filters=rag_filter,
                     ))
                     sources = [
                         {
@@ -270,7 +277,12 @@ def chat():
             return Response(stream_with_context(_real_stream()), mimetype='text/event-stream')
 
         # Non-streaming path: full response at once
-        result = _run_async(service.chat(messages=messages, use_rag=use_rag, n_results=n_results))
+        result = _run_async(service.chat(
+            messages=messages,
+            use_rag=use_rag,
+            n_results=n_results,
+            filters=rag_filter,
+        ))
 
         # Save conversation to history
         conversation = ChatConversation(
@@ -360,12 +372,15 @@ def query():
     )
 
     service = _get_service()
+    rag_filter = build_rag_access_filter(g.current_user)
     try:
         result = _run_async(service.rag_query(
             query=query_text,
             n_results=n_results,
             similarity_threshold=similarity_threshold,
             system_prompt=system_prompt,
+            current_audit=audit_context,
+            filters=rag_filter,
         ))
         return jsonify(result), 200
 
@@ -409,7 +424,15 @@ def ingest_document():
     collection = data.get('collection', 'audit_policies')
     if collection not in VALID_COLLECTIONS:
         return jsonify({'error': f'Unknown collection: {collection}'}), 400
-    metadata['collection'] = collection
+    if not isinstance(metadata, dict):
+        return jsonify({'error': 'metadata must be an object'}), 400
+    if data.get('audit_id') and not metadata.get('audit_id'):
+        metadata['audit_id'] = data.get('audit_id')
+    if data.get('department') and not metadata.get('department'):
+        metadata['department'] = data.get('department')
+    if collection in AUDIT_SCOPED_COLLECTIONS and not metadata.get('audit_id'):
+        return jsonify({'error': f'audit_id is required for collection: {collection}'}), 400
+    metadata = normalise_chunk_metadata(metadata, collection, getattr(g.current_user, 'department', None))
 
     service = _get_service()
     try:
@@ -581,6 +604,7 @@ def search():
 
     service = _get_service()
     results = []
+    rag_filter = build_rag_access_filter(user)
 
     # --- 1. Vector search across ChromaDB collections ---
     try:
@@ -588,6 +612,7 @@ def search():
             query=query_text,
             collection_names=collections,
             top_k=n_results,
+            filters=rag_filter,
             min_score=0.6,
         ))
         for doc in docs:
@@ -727,6 +752,8 @@ def upload_document():
     collection = request.form.get('collection', 'audit_policies')
     if collection not in VALID_COLLECTIONS:
         return jsonify({'error': f'Unknown collection: {collection}'}), 400
+    if collection in AUDIT_SCOPED_COLLECTIONS and not audit_id:
+        return jsonify({'error': f'audit_id is required for collection: {collection}'}), 400
 
     filename  = secure_filename(file.filename)
     ext       = os.path.splitext(filename)[1].lower()
@@ -797,9 +824,13 @@ def upload_document():
             'doc_id': doc_id,
             'uploaded_by': g.current_user.id,
             'file_size': size,
+            'collection': collection,
         }
         if audit_id:
             metadata['audit_id'] = audit_id
+        if g.current_user.department:
+            metadata['department'] = g.current_user.department
+        metadata = normalise_chunk_metadata(metadata, collection, getattr(g.current_user, 'department', None))
 
         _run_async(service.ingest_document(
             content=content,

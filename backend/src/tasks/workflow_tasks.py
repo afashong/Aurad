@@ -90,7 +90,7 @@ def run_workflow_task(
     # If a previous attempt already succeeded, return the cached result instead
     # of replaying the full agent chain and risk writing duplicate findings/reports.
     import redis as _redis_mod
-    _r = _redis_mod.Redis.from_url(current_app.config['REDIS_URL'], decode_responses=True)
+    _r = _redis_mod.Redis.from_url(current_app.config['CELERY_RESULT_BACKEND'], decode_responses=True)
     idem_key = f'aura:workflow:done:{audit_id}:{workflow_type}' if audit_id else None
 
     if idem_key:

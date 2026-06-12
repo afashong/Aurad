@@ -12,15 +12,9 @@ import uuid
 from datetime import datetime, timedelta
 import jwt
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _login, _auth_header
 from src.models import User
 from src.constants import UserRole
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 class TestRequireAuth:
@@ -37,6 +31,17 @@ class TestRequireAuth:
         # Token is valid, would fail if actually expired
         resp = client.get('/api/v1/users/team', headers=_auth_header(token))
         assert resp.status_code == 200
+
+    def test_rejects_refresh_token_as_bearer_access_token(self, client, admin_user):
+        from src.api.auth import _generate_refresh_token
+
+        with client.application.app_context():
+            refresh_token = _generate_refresh_token(admin_user)
+
+        resp = client.get('/api/v1/users/team', headers=_auth_header(refresh_token))
+
+        assert resp.status_code == 401
+        assert resp.get_json()['error'] == 'Invalid token type'
 
 
 class TestRequireRole:

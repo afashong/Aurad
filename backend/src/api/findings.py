@@ -298,6 +298,10 @@ def close_finding(finding_id):
     finding = db.session.get(Finding, finding_id)
     if not finding:
         return jsonify({'error': 'Finding not found'}), 404
+    audit = db.session.get(Audit, finding.audit_id)
+    err = _check_audit_access(user, audit)
+    if err:
+        return jsonify({'error': err}), 403
 
     try:
         finding.close()

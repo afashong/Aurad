@@ -12,14 +12,8 @@ Covers:
 """
 import pytest
 import uuid
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models import Audit, DocumentRequest
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 @pytest.fixture

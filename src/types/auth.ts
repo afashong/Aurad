@@ -41,6 +41,9 @@ export interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (username: string, password: string, totpCode?: string) => Promise<{ requires_2fa?: boolean }>;
+  sendLoginOtp: (email: string) => Promise<void>;
+  verifyLoginOtp: (email: string, code: string) => Promise<void>;
+  loginWithTotp: (username: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   hasPermission: (resource: string, action: string) => boolean;
   hasRole: (allowedRoles: UserRole[]) => boolean;

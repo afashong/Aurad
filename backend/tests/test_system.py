@@ -1,36 +1,40 @@
-﻿"""
+"""
 Unit tests for System API endpoints.
 
 Covers:
-  - GET /api/v1/system/health â€” health check (public)
-  - GET /api/v1/system/agents â€” list AI agents
-  - GET /api/v1/system/infrastructure/ollama â€” Ollama status
-  - GET /api/v1/system/infrastructure/docker â€” Docker status
-  - GET /api/v1/system/infrastructure/postgres â€” PostgreSQL status
-  - GET /api/v1/system/infrastructure/vectordb â€” Vector DB status
-  - GET /api/v1/system/audit-logs â€” audit logs (admin)
-  - GET /api/v1/system/audit-logs/security-events â€” security events
-  - GET /api/v1/system/statistics â€” system stats
-  - GET /api/v1/system/agents/<id>/config â€” agent config
-  - POST /api/v1/system/agents/<id>/configure â€” configure agent
-  - GET /api/v1/system/models/<name>/config â€” model config
-  - POST /api/v1/system/models/<name>/configure â€” configure model
-  - POST /api/v1/system/reconcile-findings-count â€” reconcile findings count
+  - GET /api/v1/system/health — authenticated health check
+  - GET /api/v1/system/agents — list AI agents
+  - GET /api/v1/system/infrastructure/ollama — Ollama status
+  - GET /api/v1/system/infrastructure/docker — Docker status
+  - GET /api/v1/system/infrastructure/postgres — PostgreSQL status
+  - GET /api/v1/system/infrastructure/vectordb — Vector DB status
+  - GET /api/v1/system/audit-logs — audit logs (admin)
+  - GET /api/v1/system/audit-logs/security-events — security events
+  - GET /api/v1/system/statistics — system stats
+  - GET /api/v1/system/agents/<id>/config — agent config
+  - POST /api/v1/system/agents/<id>/configure — configure agent
+  - GET /api/v1/system/models/<name>/config — model config
+  - POST /api/v1/system/models/<name>/configure — configure model
+  - POST /api/v1/system/reconcile-findings-count — reconcile findings count
 """
 import pytest
-from .conftest import _login, _auth_header
-
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
+from .conftest import _get_token, _auth_header
 
 
 class TestHealth:
-    def test_health_public(self, client):
+    def test_health_requires_auth(self, client):
         resp = client.get('/api/v1/system/health')
+        assert resp.status_code == 401
+
+    def test_health_with_admin(self, client, admin_user):
+        token = _get_token(client, admin_user, 'AdminP@ss123')
+        resp = client.get('/api/v1/system/health', headers=_auth_header(token))
         assert resp.status_code in (200, 503)
+
+    def test_container_health_is_minimal_public_liveness(self, client):
+        resp = client.get('/health')
+        assert resp.status_code in (200, 503)
+        assert set(resp.get_json().keys()) == {'status'}
 
 
 class TestAgents:
@@ -65,6 +69,23 @@ class TestInfrastructure:
     def test_vectordb_requires_auth(self, client):
         resp = client.get('/api/v1/system/infrastructure/vectordb')
         assert resp.status_code == 401
+
+    def test_docker_status_does_not_leak_raw_exception(self, client, admin_user, monkeypatch):
+        from src.api import system as system_api
+
+        token = _get_token(client, admin_user, 'AdminP@ss123')
+        monkeypatch.setattr(
+            system_api.docker,
+            'from_env',
+            lambda: (_ for _ in ()).throw(RuntimeError('tcp://secret-host:2375 failed')),
+        )
+
+        resp = client.get('/api/v1/system/infrastructure/docker', headers=_auth_header(token))
+
+        assert resp.status_code == 200
+        body = resp.get_json()
+        assert body['error'] == 'Cannot connect to Docker'
+        assert 'secret-host' not in str(body)
 
 
 class TestAuditLogs:

@@ -76,8 +76,8 @@ AURA is designed to meet SOC 2 Type II compliance for:
 
 | Control | Implementation | Evidence |
 |---------|----------------|----------|
-| Data classification | TODO: Add to models | Not yet implemented |
-| PII handling | Audit logs, no PII in metrics | Log filtering (TODO) |
+| Data classification | Audit log classification marker | `dataClassification` added to audit-log details |
+| PII handling | Audit logs, no PII in metrics | Central log/audit redaction enabled |
 | Data retention | Configurable | `AUDIT_LOG_RETENTION_DAYS` |
 | Secure deletion | Soft deletes | `deleted_at` columns |
 

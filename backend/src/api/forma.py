@@ -17,12 +17,14 @@ from ..models import db, FormaJob, ECAP_COLUMNS, Audit, User
 from ..middleware.auth import require_auth, log_api_access
 from ..schemas import FormaEmailSchema
 from ._helpers import safe_int
+from ..constants import UserRole
+from .access import can_access_audit
 
 DOWNLOAD_TICKET_TTL = 60  # seconds — short-lived ticket for send_file redirect
 
 
 def _redis_client():
-    url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+    url = current_app.config.get('CACHE_REDIS_URL', 'redis://localhost:6379/2')
     return redis.from_url(url, decode_responses=True)
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,18 @@ ALLOWED_EXTENSIONS = {'xlsx', 'xls', 'csv'}
 
 def _allowed_file(filename: str) -> bool:
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def _role_value(user) -> str:
+    role = getattr(user, 'role', '')
+    return role.value if hasattr(role, 'value') else str(role)
+
+
+def _can_manage_forma_job(user, job: FormaJob) -> bool:
+    return job.created_by == user.id or _role_value(user) in {
+        UserRole.AUDIT_HEAD.value,
+        UserRole.SUPER_ADMIN.value,
+    }
 
 
 def _upload_dir() -> str:
@@ -78,8 +92,10 @@ def upload_source():
     audit_id = request.form.get('auditId')
     if audit_id:
         audit = db.session.get(Audit, audit_id)
-        if not audit:
+        if not audit or audit.deleted_at is not None:
             return jsonify({'error': 'Audit not found'}), 404
+        if not can_access_audit(g.current_user, audit):
+            return jsonify({'error': 'You do not have access to this audit'}), 403
 
     # Save file
     safe_name = secure_filename(file.filename)
@@ -249,7 +265,7 @@ def get_job(job_id):
     job = db.session.get(FormaJob, job_id)
     if not job:
         return jsonify({'error': 'Job not found'}), 404
-    if job.created_by != g.current_user.id and g.current_user.role not in ('audit_head', 'super_admin'):
+    if not _can_manage_forma_job(g.current_user, job):
         return jsonify({'error': 'Forbidden'}), 403
     return jsonify(job.to_dict()), 200
 
@@ -273,10 +289,19 @@ def list_jobs():
     limit = safe_int(request.args.get('limit'), default=20, min_val=1, max_val=100)
 
     q = FormaJob.query
-    if user.role not in ('audit_head', 'super_admin'):
+    if _role_value(user) not in (UserRole.AUDIT_HEAD.value, UserRole.SUPER_ADMIN.value):
         q = q.filter_by(created_by=user.id)
+    elif _role_value(user) == UserRole.AUDIT_HEAD.value:
+        q = q.outerjoin(Audit, FormaJob.audit_id == Audit.id).filter(
+            (FormaJob.audit_id.is_(None)) | (Audit.department == user.department)
+        )
     if audit_id:
-        q = q.filter_by(audit_id=audit_id)
+        audit = db.session.get(Audit, audit_id)
+        if not audit or audit.deleted_at is not None:
+            return jsonify({'error': 'Audit not found'}), 404
+        if not can_access_audit(user, audit):
+            return jsonify({'error': 'You do not have access to this audit'}), 403
+        q = q.filter(FormaJob.audit_id == audit_id)
     if status_f:
         q = q.filter_by(status=status_f)
 
@@ -308,7 +333,7 @@ def issue_download_ticket(job_id):
     job = db.session.get(FormaJob, job_id)
     if not job:
         return jsonify({'error': 'Job not found'}), 404
-    if job.created_by != g.current_user.id and g.current_user.role not in ('audit_head', 'super_admin'):
+    if not _can_manage_forma_job(g.current_user, job):
         return jsonify({'error': 'Forbidden'}), 403
     if job.status != 'ready':
         return jsonify({'error': 'File not ready yet'}), 409
@@ -372,7 +397,7 @@ def download_output(job_id):
         job = db.session.get(FormaJob, job_id)
         if not job:
             return jsonify({'error': 'Job not found'}), 404
-        if job.created_by != current_user.id and current_user.role not in ('audit_head', 'super_admin'):
+        if not _can_manage_forma_job(current_user, job):
             return jsonify({'error': 'Forbidden'}), 403
 
     job = db.session.get(FormaJob, job_id)
@@ -414,7 +439,7 @@ def send_email(job_id):
     job = db.session.get(FormaJob, job_id)
     if not job:
         return jsonify({'error': 'Job not found'}), 404
-    if job.created_by != g.current_user.id and g.current_user.role not in ('audit_head', 'super_admin'):
+    if not _can_manage_forma_job(g.current_user, job):
         return jsonify({'error': 'Forbidden'}), 403
     if job.status != 'ready' or not job.output_path:
         return jsonify({'error': 'ECAP file is not ready'}), 409
@@ -478,6 +503,8 @@ def email_status(job_id):
     job = db.session.get(FormaJob, job_id)
     if not job:
         return jsonify({'error': 'Job not found'}), 404
+    if not _can_manage_forma_job(g.current_user, job):
+        return jsonify({'error': 'Forbidden'}), 403
     return jsonify({
         'jobId': job_id,
         'sent': job.email_sent_at is not None,

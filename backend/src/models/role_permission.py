@@ -110,7 +110,7 @@ def _load_permission_cache() -> frozenset:
 
 def _redis_client():
     try:
-        url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+        url = current_app.config.get('CACHE_REDIS_URL', 'redis://localhost:6379/2')
         return redis.Redis.from_url(url, decode_responses=True, socket_timeout=1)
     except Exception:
         return None

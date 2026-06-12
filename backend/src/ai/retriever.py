@@ -5,12 +5,16 @@ import os
 import uuid
 import chromadb
 from typing import List, Dict, Optional, Any
+import logging
 from .embeddings import EmbeddingService
+from .access_scope import normalise_chunk_metadata, normalise_metadata_list
 
 # chromadb 0.5+ reads these from env rather than accepting a Settings object
 # in the PersistentClient constructor.  Set them before the client is created.
 os.environ.setdefault('ANONYMIZED_TELEMETRY', 'False')
 os.environ.setdefault('ALLOW_RESET', 'True')
+
+logger = logging.getLogger(__name__)
 
 
 class ChromaRetriever:
@@ -75,7 +79,7 @@ class ChromaRetriever:
         collection.add(
             documents=documents,
             embeddings=embeddings,
-            metadatas=metadatas or [{}] * len(documents),
+            metadatas=normalise_metadata_list(metadatas, len(documents), collection_name or self.collection_name),
             ids=ids
         )
 
@@ -104,7 +108,7 @@ class ChromaRetriever:
         self.collection.add(
             documents=[document],
             embeddings=[embedding],
-            metadatas=[metadata or {}],
+            metadatas=[normalise_chunk_metadata(metadata, self.collection_name)],
             ids=[doc_id]
         )
 

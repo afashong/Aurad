@@ -87,6 +87,38 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     return {};
   };
 
+  const sendLoginOtp = async (email: string): Promise<void> => {
+    const response = await authService.sendLoginOtp(email);
+    if (response.error) {
+      throw new Error(response.error);
+    }
+  };
+
+  const verifyLoginOtp = async (email: string, code: string): Promise<void> => {
+    const response = await authService.verifyLoginOtp(email, code);
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    if (response.data?.user) {
+      setUser(response.data.user);
+      await loadPermissions();
+    }
+  };
+
+  /**
+   * Passwordless login using only an authenticator (TOTP) code.
+   */
+  const loginWithTotp = async (username: string, code: string): Promise<void> => {
+    const response = await authService.totpLogin(username, code);
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    if (response.data?.user) {
+      setUser(response.data.user);
+      await loadPermissions();
+    }
+  };
+
   /**
    * Logout user — clears in-memory token, sessionStorage user cache, and the
    * HttpOnly refresh cookie (revoked server-side by POST /auth/logout).
@@ -139,6 +171,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     isAuthenticated: !!user,
     isLoading,
     login,
+    sendLoginOtp,
+    verifyLoginOtp,
+    loginWithTotp,
     logout,
     hasPermission,
     hasRole,

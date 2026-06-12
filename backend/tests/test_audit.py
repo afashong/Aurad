@@ -8,19 +8,15 @@ Covers:
   - PUT  /api/audits/<id> — schema validation on update (bad status enum → 422)
 """
 import pytest
-from .conftest import _login, _auth_header
+from datetime import datetime, timedelta
+from .conftest import _get_token, _auth_header
 from src.models.user import User
 from src.models.audit import Audit
+from src.models.document import Document
 from src.constants import UserRole, AuditStatus, AuditType
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    token = data.get('token') or data.get('accessToken')
-    return token
 
 
 def _valid_audit_payload(**overrides):
@@ -201,6 +197,37 @@ class TestListAudits:
         assert resp.status_code == 401
 
 
+class TestComplianceScore:
+    def test_compliance_score_reports_database_derived_trend(self, client, db, admin_user):
+        token = _get_token(client, admin_user, 'AdminP@ss123')
+        old_audit = Audit(
+            audit_code='AUD-TREND-OLD',
+            name='Old Baseline Audit',
+            audit_type='retail_banking',
+            status=AuditStatus.PLANNING,
+            progress=0,
+            created_by=admin_user.id,
+            department='Internal Audit',
+            created_at=datetime.utcnow() - timedelta(days=60),
+        )
+        new_audit = Audit(
+            audit_code='AUD-TREND-NEW',
+            name='New Completed Audit',
+            audit_type='retail_banking',
+            status=AuditStatus.COMPLETED,
+            progress=100,
+            created_by=admin_user.id,
+            department='Internal Audit',
+        )
+        db.session.add_all([old_audit, new_audit])
+        db.session.commit()
+
+        resp = client.get('/api/v1/audits/compliance-score', headers=_auth_header(token))
+
+        assert resp.status_code == 200
+        assert resp.get_json()['trend'] > 0
+
+
 # ── GET /api/audits/<id> ──────────────────────────────────────────────────────
 
 class TestGetAudit:
@@ -295,3 +322,89 @@ class TestUpdateAudit:
         audit = self._seed_audit(db, admin_user, code='AUD-UPD-UNAUTH')
         resp = client.put(f'/api/v1/audits/{audit.id}', json={'status': 'fieldwork'})
         assert resp.status_code == 401
+
+
+class TestAdermDocumentAccess:
+    def _seed_foreign_department_audit(self, db, admin_user, auditor_user):
+        audit = Audit(
+            audit_code='AUD-ADERM-ACCESS',
+            name='ADERM Access Boundary Audit',
+            audit_type='retail_banking',
+            status=AuditStatus.PLANNING,
+            assigned_to=auditor_user.id,
+            created_by=auditor_user.id,
+            department='Finance',
+        )
+        db.session.add(audit)
+        db.session.commit()
+        return audit
+
+    def _seed_aderm_document(self, db, audit, uploader):
+        document = Document(
+            filename='aderm-access.pdf',
+            original_filename='aderm-access.pdf',
+            file_path='/tmp/aderm-access.pdf',
+            file_size=128,
+            mime_type='application/pdf',
+            document_type='evidence',
+            audit_id=audit.id,
+            uploaded_by=uploader.id,
+            source='aderm',
+            status='approved',
+            external_id='ADERM-ACCESS-1',
+        )
+        db.session.add(document)
+        db.session.commit()
+        return document
+
+    def _login_as_other_department_audit_head(self, client, db, admin_user):
+        admin_user.role = UserRole.AUDIT_HEAD
+        admin_user.department = 'IT'
+        db.session.commit()
+
+        token = _get_token(client, admin_user, 'AdminP@ss123')
+        if not token:
+            pytest.skip('Cookie-only mode')
+        return token
+
+    def test_foreign_department_audit_head_cannot_toggle_auto_parse(
+        self, client, db, admin_user, auditor_user
+    ):
+        audit = self._seed_foreign_department_audit(db, admin_user, auditor_user)
+        token = self._login_as_other_department_audit_head(client, db, admin_user)
+
+        resp = client.patch(
+            f'/api/v1/audits/{audit.id}/auto-parse',
+            json={'enabled': True},
+            headers=_auth_header(token),
+        )
+
+        assert resp.status_code == 403
+
+    def test_foreign_department_audit_head_cannot_list_pending_aderm_documents(
+        self, client, db, admin_user, auditor_user
+    ):
+        audit = self._seed_foreign_department_audit(db, admin_user, auditor_user)
+        self._seed_aderm_document(db, audit, auditor_user)
+        token = self._login_as_other_department_audit_head(client, db, admin_user)
+
+        resp = client.get(
+            f'/api/v1/audits/{audit.id}/documents/pending-parse',
+            headers=_auth_header(token),
+        )
+
+        assert resp.status_code == 403
+
+    def test_foreign_department_audit_head_cannot_queue_aderm_parse(
+        self, client, db, admin_user, auditor_user
+    ):
+        audit = self._seed_foreign_department_audit(db, admin_user, auditor_user)
+        document = self._seed_aderm_document(db, audit, auditor_user)
+        token = self._login_as_other_department_audit_head(client, db, admin_user)
+
+        resp = client.post(
+            f'/api/v1/audits/documents/{document.id}/parse',
+            headers=_auth_header(token),
+        )
+
+        assert resp.status_code == 403

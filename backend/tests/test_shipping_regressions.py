@@ -1,11 +1,12 @@
 import uuid
+from io import BytesIO
 from datetime import datetime
 
 import pytest
 
 from .conftest import _auth_header
 from src.constants import ReportStatus, UserRole
-from src.models import Audit, Approval, Evidence, Meeting, Report, User, db as _db
+from src.models import Audit, Approval, DocumentRequest, Evidence, Finding, Meeting, Report, User, db as _db
 from src.models.audit_access_log import AuditAccessLog
 
 
@@ -192,6 +193,25 @@ def test_evidence_update_rejects_internal_document_url(client, db, admin_user):
     assert evidence.document_url == 'https://example.com/evidence.pdf'
 
 
+def test_evidence_create_rejects_plain_http_public_url(client, db, admin_user):
+    audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+
+    token = _token_for(client, admin_user, 'AdminP@ss123')
+    resp = client.post(
+        '/api/v1/evidence',
+        headers=_auth_header(token),
+        json={
+            'auditId': audit.id,
+            'title': 'HTTP evidence',
+            'evidenceType': 'document',
+            'documentUrl': 'http://example.com/evidence.pdf',
+        },
+    )
+
+    assert resp.status_code == 400
+    assert Evidence.query.filter_by(audit_id=audit.id, title='HTTP evidence').count() == 0
+
+
 def test_auditor_cannot_approve_meeting_minutes(client, db, auditor_user, audit_head_user):
     audit = _audit(db, assigned_to=auditor_user.id, created_by=audit_head_user.id)
     meeting = Meeting(
@@ -209,6 +229,244 @@ def test_auditor_cannot_approve_meeting_minutes(client, db, auditor_user, audit_
     assert resp.status_code == 403
     db.session.refresh(meeting)
     assert meeting.status == 'draft'
+
+
+def test_websocket_join_meeting_requires_audit_access(app, db, auditor_user, admin_user):
+    from src.api.websocket import can_join_meeting_room
+
+    hidden_audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    meeting = Meeting(
+        audit_id=hidden_audit.id,
+        meeting_type='kickoff',
+        title='Hidden live meeting',
+        created_by=admin_user.id,
+    )
+    db.session.add(meeting)
+    db.session.commit()
+
+    token = _token_for(None, auditor_user, 'AuditorP@ss123')
+    with app.app_context():
+        allowed, user_id, error = can_join_meeting_room(token, meeting.id)
+
+    assert allowed is False
+    assert user_id == auditor_user.id
+    assert error == 'You do not have access to this meeting'
+
+
+def test_websocket_rejects_refresh_token(app, db, admin_user):
+    from src.api.auth import _generate_refresh_token
+    from src.api.websocket import can_join_meeting_room
+
+    audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    meeting = Meeting(
+        audit_id=audit.id,
+        title='Refresh token socket attempt',
+        meeting_type='opening',
+        meeting_date=datetime.utcnow(),
+        created_by=admin_user.id,
+    )
+    db.session.add(meeting)
+    db.session.commit()
+
+    with app.app_context():
+        refresh_token = _generate_refresh_token(admin_user)
+        allowed, user_id, error = can_join_meeting_room(refresh_token, meeting.id)
+
+    assert allowed is False
+    assert user_id is None
+    assert error == 'Invalid token'
+
+
+def test_auditor_cannot_reject_meeting_minutes(client, db, auditor_user, audit_head_user):
+    audit = _audit(db, assigned_to=auditor_user.id, created_by=audit_head_user.id)
+    meeting = Meeting(
+        audit_id=audit.id,
+        meeting_type='kickoff',
+        title='Minutes',
+        created_by=audit_head_user.id,
+    )
+    db.session.add(meeting)
+    db.session.commit()
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.post(f'/api/v1/meetings/{meeting.id}/reject', headers=_auth_header(token))
+
+    assert resp.status_code == 403
+    db.session.refresh(meeting)
+    assert meeting.status == 'draft'
+
+
+def test_non_creator_cannot_update_meeting_minutes(client, db, auditor_user, audit_head_user):
+    audit = _audit(db, assigned_to=auditor_user.id, created_by=audit_head_user.id)
+    meeting = Meeting(
+        audit_id=audit.id,
+        meeting_type='kickoff',
+        title='Head-created minutes',
+        created_by=audit_head_user.id,
+    )
+    db.session.add(meeting)
+    db.session.commit()
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.put(
+        f'/api/v1/meetings/{meeting.id}',
+        headers=_auth_header(token),
+        json={'title': 'Unauthorized edit'},
+    )
+
+    assert resp.status_code == 403
+    db.session.refresh(meeting)
+    assert meeting.title == 'Head-created minutes'
+
+
+def test_approved_meeting_minutes_cannot_be_deleted(client, db, admin_user):
+    audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    meeting = Meeting(
+        audit_id=audit.id,
+        meeting_type='kickoff',
+        title='Approved minutes',
+        created_by=admin_user.id,
+        status='approved',
+    )
+    db.session.add(meeting)
+    db.session.commit()
+
+    token = _token_for(client, admin_user, 'AdminP@ss123')
+    resp = client.delete(f'/api/v1/meetings/{meeting.id}', headers=_auth_header(token))
+
+    assert resp.status_code == 403
+    db.session.refresh(meeting)
+    assert meeting.deleted_at is None
+
+
+def test_forma_upload_requires_access_to_attached_audit(client, db, auditor_user, admin_user):
+    hidden_audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.post(
+        '/api/v1/forma/upload',
+        headers=_auth_header(token),
+        data={
+            'auditId': hidden_audit.id,
+            'file': (BytesIO(b'finding,severity\nx,high\n'), 'exceptions.csv'),
+        },
+        content_type='multipart/form-data',
+    )
+
+    assert resp.status_code == 403
+
+
+def test_learning_top_risks_scopes_to_auditor_assignments(client, db, auditor_user, admin_user):
+    hidden_audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    visible_audit = _audit(db, assigned_to=auditor_user.id, created_by=admin_user.id)
+    db.session.add_all([
+        Finding(
+            audit_id=hidden_audit.id,
+            title='Hidden risk',
+            severity='critical',
+            status='open',
+            category='Access',
+            created_by=admin_user.id,
+        ),
+        Finding(
+            audit_id=visible_audit.id,
+            title='Visible risk',
+            severity='high',
+            status='open',
+            category='Access',
+            created_by=auditor_user.id,
+        ),
+    ])
+    db.session.commit()
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.get('/api/v1/learning/analytics/top-risks', headers=_auth_header(token))
+
+    assert resp.status_code == 200
+    payload = resp.get_json()['topRisks']
+    titles = {item['title'] for bucket in payload.values() for item in bucket}
+    assert 'Visible risk' in titles
+    assert 'Hidden risk' not in titles
+
+
+def test_workflow_status_requires_task_audit_access(client, db, auditor_user, admin_user, monkeypatch):
+    from src.api import workflows
+
+    hidden_audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    monkeypatch.setattr(
+        workflows,
+        '_load_workflow_metadata',
+        lambda task_id: {
+            'created_by': admin_user.id,
+            'audit_id': hidden_audit.id,
+            'workflow_type': 'auto',
+        },
+    )
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.get('/api/v1/workflows/status/task-hidden', headers=_auth_header(token))
+
+    assert resp.status_code == 403
+
+
+def test_auditor_cannot_list_unassigned_overdue_document_requests(
+    client, db, auditor_user, admin_user
+):
+    from datetime import timedelta
+
+    hidden_audit = _audit(db, assigned_to=admin_user.id, created_by=admin_user.id)
+    visible_audit = _audit(db, assigned_to=auditor_user.id, created_by=admin_user.id)
+    hidden_request = DocumentRequest(
+        audit_id=hidden_audit.id,
+        title='Hidden overdue request',
+        requested_by=admin_user.id,
+        due_date=datetime.utcnow() - timedelta(days=2),
+        status='pending',
+    )
+    visible_request = DocumentRequest(
+        audit_id=visible_audit.id,
+        title='Visible overdue request',
+        requested_by=admin_user.id,
+        due_date=datetime.utcnow() - timedelta(days=1),
+        status='pending',
+    )
+    db.session.add_all([hidden_request, visible_request])
+    db.session.commit()
+
+    token = _token_for(client, auditor_user, 'AuditorP@ss123')
+    resp = client.get('/api/v1/document-requests/overdue', headers=_auth_header(token))
+
+    assert resp.status_code == 200
+    titles = {item['title'] for item in resp.get_json()['overdue']}
+    assert 'Visible overdue request' in titles
+    assert 'Hidden overdue request' not in titles
+
+
+def test_audit_head_cannot_close_finding_outside_department(
+    client, db, audit_head_user, auditor_user
+):
+    foreign_audit = _audit(
+        db,
+        assigned_to=auditor_user.id,
+        created_by=auditor_user.id,
+        department='Finance',
+    )
+    finding = Finding(
+        audit_id=foreign_audit.id,
+        title='Foreign department finding',
+        severity='medium',
+        status='resolved',
+        created_by=auditor_user.id,
+    )
+    db.session.add(finding)
+    db.session.commit()
+
+    token = _token_for(client, audit_head_user, 'HeadP@ss123')
+    resp = client.post(f'/api/v1/findings/{finding.id}/close', headers=_auth_header(token))
+
+    assert resp.status_code == 403
+    db.session.refresh(finding)
+    assert finding.status == 'resolved'
 
 
 def test_audit_head_cannot_self_approve_uploaded_evidence(client, db, audit_head_user, auditor_user):
@@ -284,6 +542,61 @@ def test_audit_access_log_truncates_attacker_controlled_fields(db, admin_user):
     assert len(log.user_agent) == 500
 
 
+def test_audit_access_log_redacts_secrets_and_classifies(db, admin_user):
+    log = AuditAccessLog.log_access(
+        user_id=admin_user.id,
+        resource_type='integration',
+        resource_id='risk-sync',
+        action='push',
+        details={
+            'token': 'eyJabcdefghijklmnopqrstuvwxyz.abcdefghijklmnopqrstuvwxyz.abcdefghijklmnopqrstuvwxyz',
+            'url': 'postgresql://aura_user:supersecret@db:5432/aura_db',
+            'nested': {'api_key': 'a' * 64},
+        },
+        error_message='password=supersecret token=' + ('b' * 64),
+    )
+
+    assert log.details['dataClassification'] == 'confidential'
+    assert log.details['token'] == '[REDACTED]'
+    assert 'supersecret' not in log.details['url']
+    assert log.details['nested']['api_key'] == '[REDACTED]'
+    assert 'supersecret' not in log.error_message
+    assert 'b' * 64 not in log.error_message
+
+
+def test_audit_access_log_hash_chain_links_entries(db, admin_user):
+    first = AuditAccessLog.log_access(
+        user_id=admin_user.id,
+        resource_type='auth',
+        action='login',
+        success=True,
+        details={'classification': 'internal'},
+    )
+    second = AuditAccessLog.log_access(
+        user_id=admin_user.id,
+        resource_type='auth',
+        action='logout',
+        success=True,
+        details={'classification': 'internal'},
+    )
+
+    assert len(first.entry_hash) == 64
+    assert len(second.entry_hash) == 64
+    assert second.previous_hash == first.entry_hash
+    assert first.entry_hash == first._hash_payload()
+
+
+def test_satellite_service_headers_include_shared_secret(app):
+    from src.services.integration_auth import service_headers
+
+    with app.app_context():
+        headers = service_headers()
+
+    assert headers['Content-Type'] == 'application/json'
+    assert headers['X-AURA-Source'] == 'AURA'
+    assert headers['X-Integration-Secret']
+
+
 def test_permission_cache_refreshes_when_shared_version_changes(db, monkeypatch):
     import src.models.role_permission as rp
 
@@ -352,6 +665,20 @@ def test_document_request_push_error_is_sanitized(app, db, admin_user, monkeypat
     assert result['error'] == 'Failed to push document request to ADERM'
     assert 'postgres://' not in result['error']
     assert '/tmp/' not in result['error']
+
+
+def test_aderm_document_download_rejects_internal_url():
+    from src.tasks.document_tasks import _download_bytes
+
+    with pytest.raises(ValueError, match='document_url must use https'):
+        _download_bytes('http://127.0.0.1/admin')
+
+
+def test_aderm_document_download_rejects_localhost_https():
+    from src.tasks.document_tasks import _download_bytes
+
+    with pytest.raises(ValueError, match='non-public'):
+        _download_bytes('https://127.0.0.1/document.pdf')
 
 
 def test_scope_justification_marks_integrated_context_untrusted(

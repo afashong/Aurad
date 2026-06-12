@@ -13,10 +13,7 @@ Provides CRUD + search for the Evidence Vault:
 - POST   /api/v1/evidence/<id>/score   — Compute/recalculate confidence score
 - GET    /api/v1/evidence/summary/<audit_id> — Evidence coverage summary for an audit
 """
-import ipaddress
 import logging
-import socket
-from urllib.parse import urlparse
 
 from flask import Blueprint, request, jsonify, g
 from sqlalchemy import func
@@ -24,6 +21,7 @@ from sqlalchemy import func
 from ..models import db, Evidence, Audit, Meeting
 from ..middleware.auth import require_auth
 from ..constants import UserRole
+from ..services.url_security import validate_public_https_url
 from ._helpers import api_error, invalidate_compliance_score_cache, safe_int
 from .access import audit_access_denied, can_access_audit
 
@@ -31,20 +29,9 @@ from .access import audit_access_denied, can_access_audit
 def _validate_document_url(url: str) -> str | None:
     """Return an error string if the URL is unsafe, else None."""
     try:
-        parsed = urlparse(url)
-    except Exception:
-        return 'documentUrl is not a valid URL'
-    if parsed.scheme not in ('http', 'https'):
-        return 'documentUrl must use http or https'
-    hostname = parsed.hostname
-    if not hostname:
-        return 'documentUrl must include a hostname'
-    try:
-        addr = ipaddress.ip_address(socket.gethostbyname(hostname))
-        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
-            return 'documentUrl must not point to an internal network address'
-    except (socket.gaierror, ValueError):
-        return 'documentUrl hostname could not be resolved'
+        validate_public_https_url(url, label='documentUrl')
+    except ValueError as exc:
+        return str(exc)
     return None
 
 logger = logging.getLogger(__name__)

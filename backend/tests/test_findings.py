@@ -13,18 +13,13 @@ Covers:
 """
 import uuid
 import pytest
-from .conftest import _login, _auth_header
+from .conftest import _get_token, _auth_header
 from src.models.audit import Audit
 from src.models.finding import Finding
 from src.constants import UserRole, AuditStatus, FindingSeverity, FindingStatus
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
-
-def _get_token(client, user, password):
-    resp = _login(client, user.username, password)
-    data = resp.get_json()
-    return data.get('token') or data.get('accessToken')
 
 
 def _make_audit(db, assigned_to=None, department='Internal Audit'):

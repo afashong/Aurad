@@ -158,3 +158,7 @@ class BaseDocumentProcessor(ABC):
 class ProcessingError(Exception):
     """Custom exception for document processing errors"""
     pass
+
+
+# Backward-compatible alias for modules that imported the original interface name.
+DocumentProcessor = BaseDocumentProcessor

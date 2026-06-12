@@ -42,6 +42,7 @@ class TestS3TotpBruteForce:
         Before fix: no counter existed; unlimited TOTP guessing allowed.
         After fix:  Redis totp_fail:{user_id} counter triggers 429 at threshold.
         """
+        client.application.config['USE_LOCAL_AUTH'] = True
         user, secret = _make_2fa_user(db)
 
         # Use a fakeredis so we don't need a real Redis server in CI
@@ -71,6 +72,7 @@ class TestS3TotpBruteForce:
 
     def test_successful_totp_resets_counter(self, client, db):
         """A correct TOTP code after failures resets the counter."""
+        client.application.config['USE_LOCAL_AUTH'] = True
         user, secret = _make_2fa_user(db, username='totp_reset_user')
 
         import fakeredis
@@ -107,6 +109,7 @@ class TestS3TotpBruteForce:
         The password-lockout counter reset must NOT fire until TOTP succeeds.
         Before fix: reset fired after correct password → counter always 0 → no lockout.
         """
+        client.application.config['USE_LOCAL_AUTH'] = True
         user, secret = _make_2fa_user(db, username='totp_order_user')
         # Pre-set 4 failed_login_attempts so the next failure would lock
         user.failed_login_attempts = 4
@@ -130,3 +133,21 @@ class TestS3TotpBruteForce:
             "failed_login_attempts was reset to 0 after password success + TOTP failure — "
             "the counter reset is happening too early"
         )
+
+    def test_counter_at_threshold_blocks_before_valid_totp(self, client, db):
+        client.application.config['USE_LOCAL_AUTH'] = True
+        user, secret = _make_2fa_user(db, username='totp_threshold_user')
+
+        import fakeredis
+        fake_r = fakeredis.FakeRedis()
+        fake_r.set(f'aura:totp_fail:{user.id}', 5)
+
+        with patch('src.api.auth._get_totp_redis', return_value=fake_r):
+            valid_code = pyotp.TOTP(secret).now()
+            resp = client.post('/api/v1/auth/login', json={
+                'username': user.username,
+                'password': 'TotpPass123!',
+                'totp_code': valid_code,
+            })
+
+        assert resp.status_code == 429

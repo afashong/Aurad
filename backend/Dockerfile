@@ -13,7 +13,7 @@
 #   docker build -t aura-backend:latest .
 
 # ── Stage 1: builder ──────────────────────────────────────────────────────────
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.11-slim-bookworm AS builder
 
 # System deps: gcc/g++ for C/C++ extensions (psycopg2-binary, chroma-hnswlib)
 # libldap/libsasl omitted — auth uses USE_LOCAL_AUTH, no LDAP required
@@ -62,7 +62,7 @@ RUN mkdir -p src/static/swagger-ui && \
 RUN /app/venv/bin/python -m compileall -q src/
 
 # ── Stage 2: production ───────────────────────────────────────────────────────
-FROM python:3.12-slim-bookworm AS production
+FROM python:3.11-slim-bookworm AS production
 
 # Runtime system libs only (no gcc/build tools, no LDAP)
 RUN apt-get update && apt-get install -y --no-install-recommends \

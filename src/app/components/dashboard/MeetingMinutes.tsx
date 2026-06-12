@@ -38,31 +38,18 @@ export function MeetingMinutes({ auditId, meetings, onMeetingUpdated }: MeetingM
     setError(null);
 
     try {
-      const formData = new FormData();
-      formData.append('audio', file);
+      const response = await meetingService.transcribeMeetingAudio(selectedMeeting.id, file);
+      const data = response.data;
 
-      const response = await fetch(
-        `/api/v1/meetings/${selectedMeeting.id}/transcribe`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          },
-          body: formData,
-        }
-      );
-
-      const data = await response.json();
-
-      if (data.success) {
-        setMinutes(data.transcription);
+      if (!response.error && data?.success) {
+        setMinutes(data.transcription || '');
         toast({
           title: 'Transcription complete',
-          description: `Transcribed ${Math.round(data.duration)}s of audio`,
+          description: `Transcribed ${Math.round(data.duration || 0)}s of audio`,
         });
         onMeetingUpdated?.();
       } else {
-        setError(data.error || 'Transcription failed');
+        setError(response.error || data?.error || 'Transcription failed');
       }
     } catch (err) {
       setError('Failed to upload audio file');

@@ -31,7 +31,10 @@ def decode_token(token: str) -> dict:
     Used by WebSocket handlers that cannot use the request decorator.
     """
     from ..services.jwt_utils import jwt_decode
-    return jwt_decode(token)
+    payload = jwt_decode(token)
+    if payload.get('type', 'access') != 'access':
+        raise jwt.InvalidTokenError('Invalid token type')
+    return payload
 
 
 def get_token_from_request():
@@ -81,6 +84,10 @@ def _authenticate_request():
         # Fixes: S4 — token fragments must never appear in logs at any level
         auth_service = get_auth_service()
         payload = auth_service.verify_token(token)
+
+        if payload.get('type', 'access') != 'access':
+            log_unauthorized_access('invalid_token_type', payload.get('username'))
+            return jsonify({'error': 'Invalid token type'}), 401
 
         # Check token blacklist
         jti = payload.get('jti')

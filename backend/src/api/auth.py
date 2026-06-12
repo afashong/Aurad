@@ -2,6 +2,8 @@
 Authentication API endpoints
 """
 import base64
+import hashlib
+import hmac
 import io
 import logging
 import secrets
@@ -10,13 +12,15 @@ import bcrypt
 import redis as _redis_lib
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, g, make_response, current_app
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 import jwt
 import pyotp
 import qrcode
-from ..models import User, AuditAccessLog, RevokedToken, db
+from ..models import User, AuditAccessLog, RevokedToken, LoginOtp, db
 from ..services.auth_factory import get_auth_service
 from ..services.arat_service import ARatService
+from ..services.email_service import EmailService
 from ..middleware.auth import require_auth, log_api_access
 from ..constants import UserRole
 from ._helpers import safe_int
@@ -31,12 +35,14 @@ auth_bp = Blueprint('auth', __name__)
 
 _TOTP_MAX_FAILURES = 5
 _TOTP_LOCKOUT_TTL = 600  # 10 minutes
+_GENERIC_OTP_MESSAGE = 'If an active AURA account exists for that email, a verification code has been sent.'
+_GENERIC_TOTP_LOGIN_ERROR = 'Invalid username or authentication code'
 
 
 def _get_totp_redis():
     """Return a Redis client for the TOTP failure counter. Swappable in tests."""
     try:
-        redis_url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+        redis_url = current_app.config.get('SESSION_REDIS_URL', 'redis://localhost:6379/3')
         return _redis_lib.from_url(redis_url, decode_responses=True, socket_timeout=1)
     except Exception:
         return None
@@ -78,9 +84,108 @@ def _is_totp_locked(user_id) -> bool:
         if r is None:
             return False
         count = r.get(_totp_fail_key(user_id))
-        return int(count or 0) > _TOTP_MAX_FAILURES
+        return int(count or 0) >= _TOTP_MAX_FAILURES
     except Exception:
         return False
+
+
+# â”€â”€â”€ Email OTP Login Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+def _normalise_email(email: str) -> str:
+    return (email or '').strip().lower()
+
+
+def _generate_otp() -> str:
+    return f'{secrets.randbelow(1_000_000):06d}'
+
+
+def _hash_otp(code: str) -> str:
+    return hashlib.sha256(code.encode('utf-8')).hexdigest()
+
+
+def _verify_otp_hash(code: str, code_hash: str) -> bool:
+    supplied = _hash_otp(code)
+    try:
+        return hmac.compare_digest(bytes.fromhex(supplied), bytes.fromhex(code_hash))
+    except ValueError:
+        return False
+
+
+def _otp_ttl() -> timedelta:
+    return timedelta(minutes=int(current_app.config.get('OTP_TTL_MINUTES', 30)))
+
+
+def _otp_max_attempts() -> int:
+    return int(current_app.config.get('OTP_MAX_ATTEMPTS', 5))
+
+
+def _find_user_for_otp(email: str):
+    return User.query.filter(
+        func.lower(User.email) == email,
+        User.is_active.is_(True),
+    ).first()
+
+
+def _issue_login_otp(email: str) -> str:
+    LoginOtp.query.filter(
+        LoginOtp.email == email,
+        LoginOtp.used_at.is_(None),
+    ).delete(synchronize_session=False)
+    code = _generate_otp()
+    otp = LoginOtp(
+        email=email,
+        code_hash=_hash_otp(code),
+        expires_at=datetime.utcnow() + _otp_ttl(),
+        attempts=0,
+    )
+    db.session.add(otp)
+    db.session.commit()
+    return code
+
+
+def _consume_login_otp(email: str, code: str) -> tuple[User | None, str | None]:
+    user = _find_user_for_otp(email)
+    if not user:
+        return None, 'Invalid or expired verification code'
+
+    otp = (
+        LoginOtp.query
+        .filter(
+            LoginOtp.email == email,
+            LoginOtp.used_at.is_(None),
+            LoginOtp.expires_at > datetime.utcnow(),
+        )
+        .order_by(LoginOtp.created_at.desc())
+        .first()
+    )
+    if not otp:
+        return None, 'Invalid or expired verification code'
+
+    if otp.attempts >= _otp_max_attempts():
+        return None, 'Too many incorrect attempts. Please request a new code.'
+
+    if not _verify_otp_hash(code, otp.code_hash):
+        otp.attempts += 1
+        db.session.commit()
+        return None, 'Incorrect verification code'
+
+    otp.mark_used()
+    user.last_login = datetime.utcnow()
+    db.session.commit()
+    return user, None
+
+
+def _generate_access_token(user) -> str:
+    payload = {
+        'sub': user.id,
+        'username': user.username,
+        'role': user.role,
+        'email': user.email,
+        'jti': str(uuid.uuid4()),
+        'iat': datetime.utcnow(),
+        'exp': datetime.utcnow() + current_app.config['JWT_ACCESS_TOKEN_EXPIRES'],
+    }
+    return jwt_encode(payload)
 
 
 # ─── Refresh Token Helpers ─────────────────────────────────────────────────────
@@ -104,6 +209,7 @@ def _set_token_cookies(response, access_token: str, refresh_token: str):
     cfg = current_app.config
     secure = not current_app.debug
     refresh_cookie_path = '/api'
+    csrf_token = secrets.token_urlsafe(32)
     response.set_cookie(
         'aura_token',
         access_token,
@@ -122,6 +228,199 @@ def _set_token_cookies(response, access_token: str, refresh_token: str):
         max_age=int(cfg['JWT_REFRESH_TOKEN_EXPIRES'].total_seconds()),
         path=refresh_cookie_path,
     )
+    response.set_cookie(
+        'aura_csrf',
+        csrf_token,
+        httponly=False,
+        secure=secure,
+        samesite='Strict',
+        max_age=int(cfg['JWT_REFRESH_TOKEN_EXPIRES'].total_seconds()),
+        path='/',
+    )
+
+
+@auth_bp.route('/send-otp', methods=['POST'])
+@limiter.limit("5 per hour")
+def send_login_otp():
+    """
+    Send a one-time email code for passwordless staff/auditor login.
+
+    The response is intentionally generic whether the account exists or not.
+    """
+    data = request.get_json() or {}
+    email = _normalise_email(data.get('email') or data.get('username') or '')
+    if not email:
+        return jsonify({'error': 'Email is required'}), 400
+
+    user = _find_user_for_otp(email)
+    if not user:
+        AuditAccessLog.log_access(
+            user_id=None,
+            resource_type='authentication',
+            action='otp_requested_unknown',
+            success=False,
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+            details={'email': email},
+        )
+        return jsonify({'message': _GENERIC_OTP_MESSAGE}), 200
+
+    try:
+        code = _issue_login_otp(email)
+        sent = EmailService.send_login_otp(user, code)
+
+        if current_app.config.get('LOG_OTP_IN_NON_PRODUCTION') and current_app.config.get('FLASK_ENV') != 'production':
+            _log.warning('Non-production login OTP for %s: %s', email, code)
+
+        AuditAccessLog.log_access(
+            user_id=user.id,
+            resource_type='authentication',
+            action='otp_requested',
+            success=bool(sent),
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+            details={'email': email, 'email_sent': bool(sent)},
+        )
+    except Exception:
+        db.session.rollback()
+        _log.exception('Failed to issue login OTP')
+        # Still return generic success so SMTP/DB details do not leak.
+
+    return jsonify({'message': _GENERIC_OTP_MESSAGE}), 200
+
+
+@auth_bp.route('/verify-login-otp', methods=['POST'])
+@limiter.limit("3 per 15 minutes")
+def verify_login_otp():
+    """
+    Consume an email OTP and establish an authenticated AURA session.
+    """
+    data = request.get_json() or {}
+    email = _normalise_email(data.get('email') or data.get('username') or '')
+    code = str(data.get('code') or data.get('otp') or '').strip()
+
+    if not email or not code:
+        return jsonify({'error': 'Email and verification code are required'}), 400
+    if len(code) != 6 or not code.isdigit():
+        return jsonify({'error': 'Verification code must be 6 digits'}), 400
+
+    user, error = _consume_login_otp(email, code)
+    if error or not user:
+        AuditAccessLog.log_access(
+            user_id=user.id if user else None,
+            resource_type='authentication',
+            action='otp_login_failed',
+            success=False,
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+            details={'email': email},
+            error_message=error,
+        )
+        status = 429 if error and error.startswith('Too many') else 401
+        return jsonify({'error': error}), status
+
+    access_token = _generate_access_token(user)
+    refresh_token = _generate_refresh_token(user)
+
+    AuditAccessLog.log_access(
+        user_id=user.id,
+        resource_type='authentication',
+        action='otp_login',
+        success=True,
+        ip_address=request.remote_addr,
+        user_agent=request.user_agent.string if request.user_agent else None,
+        details={'email': email},
+    )
+
+    result = {'token': access_token, 'user': user.to_dict(), 'message': 'Login successful'}
+    response = make_response(jsonify(result), 200)
+    _set_token_cookies(response, access_token, refresh_token)
+    return response
+
+
+@auth_bp.route('/totp-login', methods=['POST'])
+@limiter.limit("10 per minute")
+def totp_login():
+    """
+    Passwordless login using only an authenticator (TOTP or backup) code.
+
+    Requires the account to already have 2FA enabled via /auth/2fa/setup.
+    No password is required or checked — the TOTP secret is the sole factor.
+
+    Request body: { "username": "user@example.com", "code": "123456" }
+    """
+    data = request.get_json() or {}
+    username = (data.get('username') or data.get('email') or '').strip()
+    code = str(data.get('code') or data.get('totp_code') or '').strip()
+
+    if not username or not code:
+        return jsonify({'error': 'Username and authentication code are required'}), 400
+
+    user = User.query.filter(func.lower(User.username) == username.lower()).first()
+
+    if not user or not user.is_active or not user.totp_enabled:
+        AuditAccessLog.log_access(
+            user_id=user.id if user else None,
+            resource_type='authentication',
+            action='totp_login_failed',
+            success=False,
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+            details={'username': username, 'reason': 'not_eligible'},
+        )
+        return jsonify({'error': _GENERIC_TOTP_LOGIN_ERROR}), 401
+
+    if _is_totp_locked(user.id):
+        return jsonify({
+            'error': 'Too many failed authentication attempts. '
+                     'Please wait 10 minutes before trying again.'
+        }), 429
+
+    if not _verify_totp_code(user, code):
+        count = _increment_totp_failures(user.id)
+        AuditAccessLog.log_access(
+            user_id=user.id,
+            resource_type='authentication',
+            action='totp_login_failed',
+            success=False,
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+            details={'username': username, 'totp_fail_count': count},
+        )
+        if count > _TOTP_MAX_FAILURES:
+            return jsonify({'error': 'Too many failed authentication attempts. '
+                                     'Please wait 10 minutes before trying again.'}), 429
+        return jsonify({'error': _GENERIC_TOTP_LOGIN_ERROR}), 401
+
+    _clear_totp_failures(user.id)
+    user.last_login = datetime.utcnow()
+    db.session.commit()
+
+    access_token = _generate_access_token(user)
+    refresh_token = _generate_refresh_token(user)
+
+    AuditAccessLog.log_access(
+        user_id=user.id,
+        resource_type='authentication',
+        action='totp_login',
+        success=True,
+        ip_address=request.remote_addr,
+        user_agent=request.user_agent.string if request.user_agent else None,
+        details={'username': username},
+    )
+
+    try:
+        from ..telemetry import get_metrics
+        _m = get_metrics()
+        if 'login_attempts' in _m:
+            _m['login_attempts'].labels(method='totp').inc()
+    except Exception:
+        pass
+
+    result = {'token': access_token, 'user': user.to_dict(), 'message': 'Login successful'}
+    response = make_response(jsonify(result), 200)
+    _set_token_cookies(response, access_token, refresh_token)
+    return response
 
 
 @auth_bp.route('/login', methods=['POST'])
@@ -359,6 +658,7 @@ def logout():
     response.delete_cookie('aura_refresh', path='/api')
     response.delete_cookie('aura_refresh', path='/api/auth/refresh')
     response.delete_cookie('aura_refresh', path='/api/v1/auth/refresh')
+    response.delete_cookie('aura_csrf', path='/')
     return response
 
 

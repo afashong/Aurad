@@ -7,12 +7,18 @@ from flask import Blueprint, request, jsonify, g, current_app
 from datetime import datetime
 from ..models import db, Document, DocumentRequest, Audit
 from ..middleware.auth import require_auth
+from ..constants import UserRole
 from .access import audit_access_denied, can_access_audit
 from ._helpers import api_error
 
 logger = logging.getLogger(__name__)
 
 doc_requests_bp = Blueprint('document_requests', __name__)
+
+
+def _role_value(user) -> str:
+    role = getattr(user, 'role', '')
+    return role.value if hasattr(role, 'value') else str(role)
 
 
 @doc_requests_bp.route('', methods=['GET'])
@@ -39,9 +45,12 @@ def list_document_requests():
         if not can_access_audit(g.current_user, audit):
             return audit_access_denied()
         query = query.filter(DocumentRequest.audit_id == audit_id)
-    elif g.current_user.role != 'super_admin':
+    else:
         query = query.join(Audit)
-        if g.current_user.role == 'audit_head':
+        role = _role_value(g.current_user)
+        if role == UserRole.SUPER_ADMIN.value:
+            pass
+        elif role == UserRole.AUDIT_HEAD.value:
             query = query.filter(Audit.department == g.current_user.department)
         else:
             query = query.filter(
@@ -250,9 +259,10 @@ def list_overdue_requests():
     now = datetime.utcnow()
     
     query = DocumentRequest.query.join(Audit)
-    if g.current_user.role == 'audit_head':
+    role = _role_value(g.current_user)
+    if role == UserRole.AUDIT_HEAD.value:
         query = query.filter(Audit.department == g.current_user.department)
-    elif g.current_user.role == 'auditor':
+    elif role == UserRole.AUDITOR.value:
         query = query.filter(
             (Audit.assigned_to == g.current_user.id) |
             (Audit.created_by == g.current_user.id)
@@ -290,11 +300,12 @@ def _push_to_aderm(doc_request):
     
     try:
         import requests
+        from ..services.integration_auth import service_headers
         response = requests.post(
             f"{aderm_url}/api/document-requests",
             json=payload,
             timeout=15,
-            headers={'Content-Type': 'application/json'}
+            headers=service_headers()
         )
         
         if response.status_code in (200, 201):

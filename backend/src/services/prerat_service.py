@@ -9,6 +9,7 @@ from requests.exceptions import ConnectionError as _ConnError, Timeout as _Timeo
 from ..models import Audit, Finding, db
 from .http_client import prerat_http as _http
 from .circuit_breaker import OllamaCircuitBreaker
+from .integration_auth import service_headers
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ class PreRatService:
                 f"{prerat_url}/api/exceptions/history",
                 params=params,
                 timeout=15,
+                headers=service_headers(content_type=False),
             )
 
             if response.status_code == 200:
@@ -187,7 +189,7 @@ class PreRatService:
                 f"{prerat_url}/api/checklists/push",
                 json=payload,
                 timeout=15,
-                headers={'Content-Type': 'application/json'}
+                headers=service_headers()
             )
 
             if response.status_code in (200, 201):

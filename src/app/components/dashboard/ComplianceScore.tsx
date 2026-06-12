@@ -10,16 +10,16 @@ import { RadialBarChart, RadialBar, PolarAngleAxis, ResponsiveContainer } from '
 import { api } from '../../../services/api';
 
 interface ComplianceData {
-  overall_score: number;
+  overallScore: number;
   grade: string;
   trend: number;
   dimensions: {
-    audit_progress: number;
-    finding_resolution: number;
-    on_time_rate: number;
-    report_approval: number;
+    auditProgress: number;
+    findingResolution: number;
+    onTimeRate: number;
+    reportApproval: number;
   };
-  by_type: {
+  byType: {
     type: string;
     score: number;
     grade: string;
@@ -28,12 +28,12 @@ interface ComplianceData {
     open_findings: number;
   }[];
   kpis: {
-    open_critical: number;
-    open_high: number;
-    overdue_audits: number;
-    pending_reports: number;
-    total_audits: number;
-    completed_audits: number;
+    openCritical: number;
+    openHigh: number;
+    overdueAudits: number;
+    pendingReports: number;
+    totalAudits: number;
+    completedAudits: number;
   };
 }
 
@@ -53,10 +53,10 @@ function gradeLabel(grade: string) {
 }
 
 const DIMENSIONS = [
-  { key: 'audit_progress',     label: 'Audit Progress',    icon: CheckCircle2, weight: '25%' },
-  { key: 'finding_resolution', label: 'Finding Resolution', icon: ShieldCheck,  weight: '35%' },
-  { key: 'on_time_rate',       label: 'On-Time Rate',       icon: Clock,        weight: '20%' },
-  { key: 'report_approval',    label: 'Report Approval',    icon: FileCheck,    weight: '20%' },
+  { key: 'auditProgress',     label: 'Audit Progress',    icon: CheckCircle2, weight: '25%' },
+  { key: 'findingResolution', label: 'Finding Resolution', icon: ShieldCheck,  weight: '35%' },
+  { key: 'onTimeRate',        label: 'On-Time Rate',       icon: Clock,        weight: '20%' },
+  { key: 'reportApproval',    label: 'Report Approval',    icon: FileCheck,    weight: '20%' },
 ];
 
 export function ComplianceScore() {
@@ -101,8 +101,8 @@ export function ComplianceScore() {
     );
   }
 
-  const col = scoreColor(data.overall_score);
-  const radialData = [{ value: data.overall_score, fill: col.hex }];
+  const col = scoreColor(data.overallScore);
+  const radialData = [{ value: data.overallScore, fill: col.hex }];
 
   return (
     <div className="space-y-6">
@@ -135,7 +135,7 @@ export function ComplianceScore() {
               </RadialBarChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className={`text-4xl font-black ${col.text}`}>{data.overall_score}</span>
+              <span className={`text-4xl font-black ${col.text}`}>{data.overallScore}</span>
               <span className="text-xs text-muted-foreground">/ 100</span>
             </div>
           </div>
@@ -159,23 +159,23 @@ export function ComplianceScore() {
         <div className="col-span-2 grid grid-cols-2 gap-3">
           {[
             {
-              label: 'Open Critical', value: data.kpis.open_critical,
+              label: 'Open Critical', value: data.kpis.openCritical,
               icon: AlertTriangle, color: '#E31E24',
               sub: 'findings requiring immediate action'
             },
             {
-              label: 'Open High', value: data.kpis.open_high,
+              label: 'Open High', value: data.kpis.openHigh,
               icon: AlertTriangle, color: '#FF6B00',
               sub: 'high-severity findings open'
             },
             {
-              label: 'Overdue Audits', value: data.kpis.overdue_audits,
-              icon: Clock, color: data.kpis.overdue_audits > 0 ? '#E31E24' : '#00A651',
+              label: 'Overdue Audits', value: data.kpis.overdueAudits,
+              icon: Clock, color: data.kpis.overdueAudits > 0 ? '#E31E24' : '#00A651',
               sub: 'past target completion date'
             },
             {
-              label: 'Pending Reports', value: data.kpis.pending_reports,
-              icon: FileCheck, color: data.kpis.pending_reports > 0 ? '#D4AF37' : '#00A651',
+              label: 'Pending Reports', value: data.kpis.pendingReports,
+              icon: FileCheck, color: data.kpis.pendingReports > 0 ? '#D4AF37' : '#00A651',
               sub: 'awaiting review or approval'
             },
           ].map((kpi) => (
@@ -203,7 +203,7 @@ export function ComplianceScore() {
         <h3 className="font-semibold text-[#003087] mb-4">Score Dimensions</h3>
         <div className="grid grid-cols-2 gap-4">
           {DIMENSIONS.map((dim) => {
-            const val = data.dimensions[dim.key as keyof typeof data.dimensions];
+            const val = data.dimensions[dim.key as keyof typeof data.dimensions] ?? 0;
             const c = scoreColor(val);
             return (
               <div key={dim.key} className="flex items-center gap-4 p-3 bg-gray-50 rounded-xl">
@@ -232,11 +232,11 @@ export function ComplianceScore() {
       </Card>
 
       {/* By audit type */}
-      {data.by_type.length > 0 && (
+      {(data.byType ?? []).length > 0 && (
         <Card className="p-6 bg-white/70 backdrop-blur-xl border border-white/30 shadow-[0_8px_32px_rgba(0,48,135,0.08)]">
           <h3 className="font-semibold text-[#003087] mb-4">Score by Audit Type</h3>
           <div className="space-y-3">
-            {data.by_type.map((t) => {
+            {(data.byType ?? []).map((t) => {
               const c = scoreColor(t.score);
               return (
                 <div key={t.type} className="flex items-center gap-4 p-3 rounded-xl border border-gray-100 hover:border-[#003087]/20 transition-colors">
@@ -274,8 +274,8 @@ export function ComplianceScore() {
           <div className="flex items-center gap-2 text-muted-foreground">
             <CheckCircle2 className="w-4 h-4 text-[#00A651]" />
             <span>
-              <strong className="text-foreground">{data.kpis.completed_audits}</strong> of{' '}
-              <strong className="text-foreground">{data.kpis.total_audits}</strong> audits completed
+              <strong className="text-foreground">{data.kpis.completedAudits}</strong> of{' '}
+              <strong className="text-foreground">{data.kpis.totalAudits}</strong> audits completed
             </span>
           </div>
           <div className="text-xs text-muted-foreground italic">

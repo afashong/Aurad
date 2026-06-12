@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 from sqlalchemy import or_, and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
-from datetime import date
+from datetime import date, datetime, timedelta
 from ..models import Audit, User, Document, db, AuditCategory
 from ..models.finding import Finding
 from ..models.report import Report
@@ -65,14 +65,86 @@ def _apply_field_policy(audit_dict: dict, user_role: str) -> dict:
 from ..services.email_service import EmailService  # noqa: E402 — after models
 
 _COMPLIANCE_CACHE_TTL = 900  # 15 minutes
+_COMPLIANCE_TREND_DAYS = 30
 
 
 def _redis() -> redis.Redis:
-    url = current_app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+    url = current_app.config.get('CACHE_REDIS_URL', 'redis://localhost:6379/2')
     return redis.Redis.from_url(url, decode_responses=True)
 
 
 audits_bp = Blueprint('audits', __name__)
+
+
+def _compliance_grade(score):
+    if score >= 90:
+        return 'A'
+    if score >= 75:
+        return 'B'
+    if score >= 60:
+        return 'C'
+    if score >= 45:
+        return 'D'
+    return 'F'
+
+
+def _calculate_compliance_metrics(audits, findings, reports, today):
+    in_progress = [a for a in audits if a.status not in (AuditStatus.COMPLETED, AuditStatus.CANCELLED)]
+    completed = [a for a in audits if a.status == AuditStatus.COMPLETED]
+    all_progress = [a.progress or 0 for a in in_progress] + [100] * len(completed)
+    audit_progress_score = sum(all_progress) / len(all_progress) if all_progress else 0
+
+    total_findings = len(findings)
+    resolved_findings = sum(1 for f in findings if f.status in (FindingStatus.RESOLVED, FindingStatus.CLOSED))
+    open_critical = sum(1 for f in findings if f.severity == FindingSeverity.CRITICAL and f.status == FindingStatus.OPEN)
+    open_high = sum(1 for f in findings if f.severity == FindingSeverity.HIGH and f.status == FindingStatus.OPEN)
+
+    if total_findings == 0:
+        finding_resolution_score = 100.0
+    else:
+        base_rate = resolved_findings / total_findings * 100
+        penalty = min(open_critical * 5 + open_high * 2, 30)
+        finding_resolution_score = max(base_rate - penalty, 0)
+
+    audits_with_deadline = [a for a in audits if a.target_completion_date]
+    overdue = [
+        a for a in audits_with_deadline
+        if a.status not in (AuditStatus.COMPLETED, AuditStatus.CANCELLED) and a.target_completion_date < today
+    ]
+    overdue_count = len(overdue)
+    on_time_score = (
+        (1 - overdue_count / len(audits_with_deadline)) * 100
+        if audits_with_deadline else 100.0
+    )
+
+    decided_reports = [r for r in reports if r.status in (ReportStatus.APPROVED, ReportStatus.REJECTED)]
+    approved_reports = sum(1 for r in reports if r.status == ReportStatus.APPROVED)
+    pending_reports = sum(1 for r in reports if r.status in (ReportStatus.DRAFT, ReportStatus.SUBMITTED))
+
+    report_approval_score = (
+        approved_reports / len(decided_reports) * 100
+        if decided_reports else 100.0
+    )
+
+    overall = (
+        audit_progress_score     * 0.25 +
+        finding_resolution_score * 0.35 +
+        on_time_score            * 0.20 +
+        report_approval_score    * 0.20
+    )
+
+    return {
+        'overall': round(overall, 1),
+        'audit_progress_score': audit_progress_score,
+        'finding_resolution_score': finding_resolution_score,
+        'on_time_score': on_time_score,
+        'report_approval_score': report_approval_score,
+        'open_critical': open_critical,
+        'open_high': open_high,
+        'overdue_count': overdue_count,
+        'pending_reports': pending_reports,
+        'completed_count': len(completed),
+    }
 
 
 @audits_bp.route('', methods=['GET'])
@@ -830,12 +902,22 @@ def get_compliance_score():
     )
     overall = round(overall, 1)
 
-    def grade(score):
-        if score >= 90: return 'A'
-        if score >= 75: return 'B'
-        if score >= 60: return 'C'
-        if score >= 45: return 'D'
-        return 'F'
+    cutoff = datetime.utcnow() - timedelta(days=_COMPLIANCE_TREND_DAYS)
+    prior_audits = [a for a in audits if a.created_at and a.created_at < cutoff]
+    if prior_audits:
+        prior_ids = {a.id for a in prior_audits}
+        prior_findings = [
+            f for f in findings
+            if f.audit_id in prior_ids and f.created_at and f.created_at < cutoff
+        ]
+        prior_reports = [
+            r for r in reports
+            if r.audit_id in prior_ids and r.created_at and r.created_at < cutoff
+        ]
+        prior_metrics = _calculate_compliance_metrics(prior_audits, prior_findings, prior_reports, today)
+        trend = round(overall - prior_metrics['overall'], 1)
+    else:
+        trend = 0
 
     # ── Breakdown by audit type ───────────────────────────────────────────
     type_map: dict = {}
@@ -861,7 +943,7 @@ def get_compliance_score():
         by_type.append({
             'type': t.replace('_', ' ').title(),
             'score': t_score,
-            'grade': grade(t_score),
+            'grade': _compliance_grade(t_score),
             'audits': len(t_audits),
             'findings': len(t_findings),
             'openFindings': sum(1 for f in t_findings if f.status == FindingStatus.OPEN),
@@ -872,8 +954,8 @@ def get_compliance_score():
 
     payload = {
         'overallScore': overall,
-        'grade': grade(overall),
-        'trend': 0,
+        'grade': _compliance_grade(overall),
+        'trend': trend,
         'dimensions': {
             'auditProgress': round(audit_progress_score, 1),
             'findingResolution': round(finding_resolution_score, 1),
@@ -1022,13 +1104,11 @@ def set_auto_parse(audit_id):
     Response:     { "auditId": "...", "autoParseDocuments": true | false }
     """
     audit = db.session.get(Audit, audit_id)
-    if not audit:
+    if not audit or audit.deleted_at:
         return jsonify({'error': 'Audit not found'}), 404
 
-    user = g.current_user
-    role = user.role
-    if role not in (UserRole.SUPER_ADMIN, UserRole.AUDIT_HEAD) and audit.assigned_to != user.id:
-        return jsonify({'error': 'Forbidden'}), 403
+    if not can_access_audit(g.current_user, audit):
+        return audit_access_denied()
 
     data = request.get_json() or {}
     if 'enabled' not in data:
@@ -1056,12 +1136,11 @@ def get_pending_aderm_documents(audit_id):
         - limit: Items per page (default: 20, max: 100)
     """
     audit = db.session.get(Audit, audit_id)
-    if not audit:
+    if not audit or audit.deleted_at:
         return jsonify({'error': 'Audit not found'}), 404
 
-    user = g.current_user
-    if not Audit.can_access(user.role, audit.audit_type):
-        return jsonify({'error': 'Forbidden'}), 403
+    if not can_access_audit(g.current_user, audit):
+        return audit_access_denied()
 
     page = safe_int(request.args.get('page'), default=1, min_val=1)
     limit = safe_int(request.args.get('limit'), default=20, min_val=1, max_val=100)
@@ -1109,13 +1188,11 @@ def parse_document_on_demand(document_id):
         return jsonify({'error': f'Document is already {doc.status}'}), 409
 
     audit = db.session.get(Audit, doc.audit_id)
-    if not audit:
+    if not audit or audit.deleted_at:
         return jsonify({'error': 'Parent audit not found'}), 404
 
-    user = g.current_user
-    role = user.role
-    if role not in (UserRole.SUPER_ADMIN, UserRole.AUDIT_HEAD) and audit.assigned_to != user.id:
-        return jsonify({'error': 'Forbidden'}), 403
+    if not can_access_audit(g.current_user, audit):
+        return audit_access_denied()
 
     from ..tasks.document_tasks import parse_aderm_document
     task = parse_aderm_document.delay(doc.id, doc.audit_id)
